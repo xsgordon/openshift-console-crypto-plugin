@@ -22,7 +22,7 @@
     "properties": {
       "id": "crypto-dashboard",
       "perspective": "admin",
-      "section": "admin",
+      "section": "crypto-dashboard-section",
       "name": "Crypto Dashboard",
       "href": "/crypto-dashboard",
       "prefixNamespaced": false

@@ -4,10 +4,18 @@
  * Extracts signature algorithm, public key type, key size, subject, issuer,
  * and validity period from PEM-encoded certificates found in Kubernetes
  * TLS secrets.
+ *
+ * Security notes:
+ * - Only tls.crt (the public certificate chain) is passed here — never tls.key.
+ * - PEM block count is capped to prevent DoS from abnormally large bundles.
+ * - All parsing is wrapped in try/catch to degrade gracefully on malformed input.
  */
 
 import type { CertificateInfo } from '@/models/types';
 import { isMlDsaSignature, isMlKemKey } from './pqDetection';
+
+/** Maximum number of PEM certificate blocks to parse per secret. */
+const MAX_PEM_BLOCKS = 20;
 
 /**
  * Decode a base64-encoded PEM certificate bundle and return metadata
@@ -22,7 +30,17 @@ export async function parseCertificateBundle(
   // Dynamically import to allow code-splitting
   const { X509Certificate } = await import('@peculiar/x509');
 
-  const pem = atob(base64Pem);
+  let pem: string;
+  try {
+    pem = atob(base64Pem);
+  } catch (e) {
+    console.warn(
+      `[crypto-dashboard] Invalid base64 in ${secretRef.namespace}/${secretRef.name}:`,
+      e,
+    );
+    return [];
+  }
+
   const certs: CertificateInfo[] = [];
 
   // Split PEM bundle into individual certificates
@@ -32,7 +50,16 @@ export async function parseCertificateBundle(
 
   if (!pemBlocks) return certs;
 
-  for (const block of pemBlocks) {
+  // Cap the number of blocks to prevent DoS from crafted secrets
+  const blocksToProcess = pemBlocks.slice(0, MAX_PEM_BLOCKS);
+  if (pemBlocks.length > MAX_PEM_BLOCKS) {
+    console.warn(
+      `[crypto-dashboard] ${secretRef.namespace}/${secretRef.name} contains ${pemBlocks.length} ` +
+        `certs; only parsing the first ${MAX_PEM_BLOCKS}`,
+    );
+  }
+
+  for (const block of blocksToProcess) {
     try {
       const cert = new X509Certificate(block);
 

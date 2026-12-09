@@ -5,11 +5,12 @@
  * This is the single entry point for the dashboard page component.
  */
 
+import { useMemo } from 'react';
 import type { CryptoDashboardState } from '@/models/types';
 import { useTlsProfiles } from './useTlsProfiles';
 import { useCryptoPolicy } from './useCryptoPolicy';
 import { useCertificates } from './useCertificates';
-import { usePqReadiness } from './usePqReadiness';
+import { computePqReadiness } from '@/utils/pqReadiness';
 
 export function useClusterCryptoConfig(): CryptoDashboardState {
   const {
@@ -33,11 +34,15 @@ export function useClusterCryptoConfig(): CryptoDashboardState {
   const loaded = tlsLoaded && nodeLoaded && certLoaded;
   const errors = [tlsError, nodeError, certError].filter(Boolean);
 
-  const readiness = usePqReadiness({
-    components,
-    certificates,
-    nodePolicies,
-  });
+  const readiness = useMemo(
+    () =>
+      computePqReadiness({
+        components,
+        certificates,
+        nodePolicies,
+      }),
+    [components, certificates, nodePolicies],
+  );
 
   return {
     components,

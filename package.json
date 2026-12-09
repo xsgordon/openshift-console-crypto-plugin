@@ -34,9 +34,14 @@
     "webpack-dev-server": "^5.1.0"
   },
   "dependencies": {
-    "@peculiar/x509": "^1.12.0",
+    "@peculiar/x509": "^1.12.0"
+  },
+  "peerDependencies": {
     "react": "^18.3.0",
-    "react-dom": "^18.3.0"
+    "react-dom": "^18.3.0",
+    "@patternfly/react-core": "^5.4.0",
+    "@patternfly/react-icons": "^5.4.0",
+    "@patternfly/react-table": "^5.4.0"
   },
   "engines": {
     "node": ">=18.0.0"

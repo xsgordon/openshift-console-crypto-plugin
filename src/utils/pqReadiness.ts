@@ -1,8 +1,11 @@
 /**
- * Hook: derive aggregate post-quantum readiness from all data sources.
+ * Pure function: derive aggregate post-quantum readiness from all data sources.
  *
  * Combines TLS profile data, certificate data, and node crypto policy
  * into a single readiness assessment per PQ dimension.
+ *
+ * This is a pure computation — not a React hook — so callers should
+ * wrap it in useMemo to avoid redundant recalculation.
  */
 
 import type {
@@ -11,16 +14,16 @@ import type {
   NodeCryptoPolicy,
   ReadinessStatus,
 } from '@/models/types';
-import { aggregateReadiness } from '@/utils/pqDetection';
-import { compareTlsVersions } from '@/utils/tlsProfiles';
+import { aggregateReadiness } from './pqDetection';
+import { compareTlsVersions } from './tlsProfiles';
 
-interface PqReadinessInput {
+export interface PqReadinessInput {
   components: ComponentCryptoStatus[];
   certificates: CertificateInfo[];
   nodePolicies: NodeCryptoPolicy[];
 }
 
-interface PqReadinessResult {
+export interface PqReadinessResult {
   /** Overall TLS readiness (green = all on 1.3, yellow = mix, red = below 1.2). */
   tlsReadiness: ReadinessStatus;
   /** Overall ML-KEM readiness across components. */
@@ -43,7 +46,7 @@ interface PqReadinessResult {
   totalNodes: number;
 }
 
-export function usePqReadiness(input: PqReadinessInput): PqReadinessResult {
+export function computePqReadiness(input: PqReadinessInput): PqReadinessResult {
   const { components, certificates, nodePolicies } = input;
 
   // --- TLS readiness ---

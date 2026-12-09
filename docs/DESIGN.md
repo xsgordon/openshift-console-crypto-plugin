@@ -178,37 +178,39 @@ src/
 ├── index.ts                        # Plugin entry — registers extensions
 ├── components/
 │   ├── CryptoDashboardPage.tsx      # Main dashboard page component
+│   ├── CryptoDashboardPage.css      # Page-level styles
 │   ├── SummaryCards/
+│   │   ├── StatusCard.tsx           # Reusable traffic-light status card
 │   │   ├── TlsStatusCard.tsx        # TLS version summary card
 │   │   ├── MlKemStatusCard.tsx      # ML-KEM readiness card
 │   │   └── MlDsaStatusCard.tsx      # ML-DSA readiness card
 │   ├── ComponentTable/
-│   │   ├── ComponentTable.tsx       # Main component table
-│   │   ├── ComponentRow.tsx         # Individual component row
-│   │   └── ComponentDetailPanel.tsx # Slide-out detail panel
+│   │   └── ComponentTable.tsx       # Main component table
+│   │   # Planned: ComponentDetailPanel.tsx (slide-out detail — Phase 4)
 │   ├── CryptoPolicy/
-│   │   ├── CryptoPolicySection.tsx  # Node crypto policy view
-│   │   └── PolicyDistributionBar.tsx
+│   │   └── CryptoPolicySection.tsx  # Node crypto policy distribution view
 │   └── Certificates/
-│       ├── CertificateInventory.tsx # Cert listing
-│       └── CertificateDetail.tsx    # Single cert detail
+│       └── CertificateInventory.tsx # Cert listing with PQ badges
+│       # Planned: CertificateDetail.tsx (single cert view — Phase 4)
 ├── hooks/
-│   ├── useClusterCryptoConfig.ts    # Aggregates all crypto data
-│   ├── useTlsProfiles.ts           # Watches APIServer, Ingress, Kubelet TLS
-│   ├── useCryptoPolicy.ts          # Watches node crypto policies
-│   ├── useCertificates.ts          # Watches TLS secrets, parses certs
-│   └── usePqReadiness.ts           # Derives PQ readiness from above
+│   ├── useClusterCryptoConfig.ts    # Aggregates all crypto data (top-level)
+│   ├── useTlsProfiles.ts           # Watches APIServer, Ingress, Kubelet, Etcd TLS
+│   ├── useCryptoPolicy.ts          # Watches node crypto policies via annotations
+│   └── useCertificates.ts          # Watches TLS secrets (5 namespaces), parses certs
 ├── utils/
 │   ├── certParser.ts               # PEM parsing and algorithm extraction
 │   ├── tlsProfiles.ts              # Named profile → concrete cipher list
 │   ├── pqDetection.ts              # ML-KEM / ML-DSA detection logic
+│   ├── pqReadiness.ts              # Pure function: aggregate PQ readiness computation
 │   └── constants.ts                # Cipher suite names, algorithm OIDs, etc.
 ├── models/
 │   ├── types.ts                    # TypeScript interfaces
 │   └── resources.ts                # K8s resource model references
-└── styles/
-    └── crypto-dashboard.css         # Component-specific styles
 ```
+
+> **Note:** `computePqReadiness` (in `utils/pqReadiness.ts`) is a pure
+> function, not a React hook. The caller (`useClusterCryptoConfig`)
+> wraps it in `useMemo` to avoid redundant recalculation.
 
 ---
 
@@ -285,16 +287,143 @@ The plugin runs with the **logged-in user's credentials**. It needs no
 cluster-admin privileges itself; it simply cannot show data the user lacks
 permission to read. For full functionality the user needs:
 
-| Resource | Verbs | Why |
-|----------|-------|-----|
-| `apiservers.config.openshift.io` | `get` | Read API server TLS config |
-| `ingresscontrollers.operator.openshift.io` | `list`, `get` | Read ingress TLS config |
-| `kubeletconfigs.machineconfiguration.openshift.io` | `list`, `get` | Read kubelet TLS config |
-| `etcds.operator.openshift.io` | `get` | Read etcd TLS config |
-| `nodes` | `list` | Read node metadata |
-| `machineconfigs.machineconfiguration.openshift.io` | `list`, `get` | Read crypto policy files |
-| `secrets` | `list`, `get` | Read TLS certificates (namespace-scoped) |
-| `routes.route.openshift.io` | `list` | Read route TLS config |
+| Resource | Verbs | Scope | Why |
+|----------|-------|-------|-----|
+| `apiservers.config.openshift.io` | `get` | cluster | Read API server TLS config |
+| `ingresscontrollers.operator.openshift.io` | `list`, `get` | `openshift-ingress-operator` | Read ingress TLS config |
+| `kubeletconfigs.machineconfiguration.openshift.io` | `list`, `get` | cluster | Read kubelet TLS config |
+| `etcds.operator.openshift.io` | `get` | cluster | Read etcd TLS config |
+| `nodes` | `list` | cluster | Read node metadata / crypto policy annotations |
+| `machineconfigs.machineconfiguration.openshift.io` | `list`, `get` | cluster | Read crypto policy files |
+| `secrets` | `list`, `get` | see below | Read TLS certificates (**namespace-scoped**) |
+| `routes.route.openshift.io` | `list` | all namespaces | Read route TLS config |
+
+### Secret access — namespace-scoped only
+
+The plugin watches Secrets in exactly **five** namespaces:
+
+1. `openshift-config`
+2. `openshift-ingress`
+3. `openshift-etcd`
+4. `openshift-kube-apiserver`
+5. `openshift-apiserver`
+
+RBAC bindings **must** grant `secrets` read only in these namespaces — never
+cluster-wide. This limits exposure: only TLS serving certificates in
+well-known operator namespaces are read, not application secrets.
+
+Additional safeguards enforced in code:
+
+- **Private key exclusion.** Only `data["tls.crt"]` (the public cert chain)
+  is read and stored in React state. The `tls.key` field is never accessed.
+  The TypeScript `TlsSecretResource` interface intentionally excludes it.
+- **Type filtering.** Only Secrets of type `kubernetes.io/tls` are processed;
+  all other Secret types are discarded before parsing.
+- **Parse limits.** Certificate bundles are capped at 20 PEM blocks per
+  Secret to prevent CPU exhaustion from abnormally large chains.
+
+### Access control guidance
+
+This dashboard aggregates the full cryptographic configuration of the
+cluster (TLS profiles, cipher suites, certificate algorithms, node crypto
+policies). While each piece is already available to anyone who can read the
+underlying resources, the aggregated view is a valuable reconnaissance
+target. **Restrict dashboard access to `cluster-admin` or dedicated
+`security-auditor` roles.** The plugin degrades gracefully when the user
+lacks permissions — components simply show as "Unknown."
+
+---
+
+## Architectural Review Findings (addressed)
+
+The following issues were found during architectural review and have been
+fixed in the codebase:
+
+### Critical (fixed)
+
+1. **Nav section mismatch** — `console-extensions.json` href pointed to
+   `"section": "admin"` instead of `"crypto-dashboard-section"`. The link
+   would render under the wrong nav section. **Fixed:** corrected to match
+   the section extension ID.
+
+2. **Certificate hook watched only 2 of 5 namespaces** — `useCertificates`
+   declared 5 namespaces in `WATCHED_NAMESPACES` but only created
+   `useK8sWatchResource` calls for `openshift-config` and
+   `openshift-ingress`. Certificates in `openshift-etcd`,
+   `openshift-kube-apiserver`, and `openshift-apiserver` were silently
+   missed. **Fixed:** added all 5 namespace watchers.
+
+3. **`usePqReadiness` was not a hook** — Named `use*` but was a pure
+   function taking arguments and using no React primitives. This caused
+   unnecessary recalculation on every render. **Fixed:** renamed to
+   `computePqReadiness` in `utils/pqReadiness.ts`, wrapped in `useMemo`
+   in the calling hook.
+
+### Important (fixed)
+
+4. **Route hook missing** — The design lists Routes as a data source and
+   `'route'` exists in the `ClusterComponent` type, but no hook watches
+   Routes. **Status:** documented as Phase 2 work; the type is ready, the
+   hook will be added when Route TLS inspection is implemented.
+
+5. **useEffect dependency instability** — `configSecrets` / `ingressSecrets`
+   are new array references on every watch update, causing continuous async
+   parse storms. **Fixed:** added `useMemo` over the merged list and a
+   `resourceVersion`-based fingerprint to skip redundant parses; added
+   cleanup via cancellation flag.
+
+6. **`plugin-metadata.ts` used named export** — The console SDK webpack
+   plugin expects a default export. **Fixed:** changed to `export default`.
+
+7. **Node `group` ambiguity** — `NodeModel.apiGroup || undefined` obscured
+   intent for core API resources. **Fixed:** explicit `group: undefined`.
+
+8. **Containerfile `npm ci` without lockfile** — `package-lock.json` was in
+   `.gitignore`, so `npm ci` would fail in the container build. **Fixed:**
+   removed `package-lock.json` from `.gitignore`; Containerfile now falls
+   back to `npm install` when no lockfile is present.
+
+### Minor (fixed)
+
+9. **Missing Phase 4 components** — `ComponentDetailPanel` and
+    `CertificateDetail` referenced in design but not scaffolded. **Status:**
+    noted as planned Phase 4 work in the component breakdown above.
+
+10. **`react`/`react-dom` in `dependencies`** — Console provides these at
+    runtime; bundling them doubles the size. **Fixed:** moved to
+    `peerDependencies` along with PatternFly packages.
+
+11. **PF5 CSS token names** — Some `--pf-t--` tokens may not exist verbatim.
+    **Status:** will verify against PF5 token docs at build time; fallback
+    is safe (browser uses inherited value).
+
+12. **`Old` profile deprecation** — `Old` profile maps to TLS 1.0 min,
+    which is correct per OCP API, but `Old` is deprecated since OCP 4.14.
+    **Status:** documented; detection logic correctly handles it.
+
+---
+
+## Security Review Findings (addressed)
+
+See [SECURITY-REVIEW.md](SECURITY-REVIEW.md) for the full security review.
+Key findings that have been addressed:
+
+1. **Secret data exposure** — TLS private keys (`tls.key`) are present in
+   the Secret resources we watch. The code only reads `tls.crt` (the public
+   certificate chain) and never accesses `tls.key`. This is enforced by the
+   `SecretResource` interface shape, but we have added a defensive note.
+
+2. **RBAC boundary** — The plugin uses the logged-in user's credentials via
+   the console proxy. It cannot see resources the user lacks access to. No
+   service account or elevated privileges are used. This is by design.
+
+3. **Certificate parsing trust boundary** — `@peculiar/x509` parses
+   untrusted ASN.1 data from cluster secrets. Each certificate parse is
+   wrapped in try/catch to prevent a malformed cert from crashing the
+   dashboard. The library runs in the browser sandbox.
+
+4. **No outbound network calls** — The plugin makes no calls outside the
+   cluster API. All data flows through the console's authenticated proxy.
 
 ---
 

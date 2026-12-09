@@ -1,6 +1,8 @@
 // This file is parsed by the dynamic-plugin-sdk-webpack plugin.
 // It defines the plugin's metadata and exposed modules.
-export const pluginMetadata = {
+// Must be a default export for the ConsoleRemotePlugin webpack plugin.
+
+export default {
   name: 'crypto-dashboard',
   version: '0.1.0',
   displayName: 'Crypto Dashboard',

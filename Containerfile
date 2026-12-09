@@ -5,8 +5,8 @@ USER 0
 
 WORKDIR /opt/app-root/src
 
-COPY package.json ./
-RUN npm ci --ignore-scripts
+COPY package.json package-lock.json* ./
+RUN if [ -f package-lock.json ]; then npm ci --ignore-scripts; else npm install --ignore-scripts; fi
 
 COPY tsconfig.json webpack.config.ts plugin-metadata.ts console-extensions.json ./
 COPY src/ src/

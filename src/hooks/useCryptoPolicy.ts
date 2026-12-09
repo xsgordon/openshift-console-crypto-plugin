@@ -28,7 +28,7 @@ export function useCryptoPolicy(): {
 } {
   const [nodes, loaded, error] = useK8sWatchResource<NodeResource[]>({
     groupVersionKind: {
-      group: NodeModel.apiGroup || undefined,
+      group: undefined, // core API — no group
       version: NodeModel.apiVersion,
       kind: NodeModel.kind,
     },
