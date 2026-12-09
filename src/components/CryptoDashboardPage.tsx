@@ -7,7 +7,6 @@
 
 import React from 'react';
 import {
-  Page,
   PageSection,
   Title,
   Grid,
@@ -16,6 +15,7 @@ import {
   Alert,
   Divider,
 } from '@patternfly/react-core';
+import { DocumentTitle } from '@openshift-console/dynamic-plugin-sdk';
 import { useClusterCryptoConfig } from '@/hooks/useClusterCryptoConfig';
 import { useTlsProbe } from '@/hooks/useTlsProbe';
 import { TlsStatusCard } from './SummaryCards/TlsStatusCard';
@@ -34,19 +34,25 @@ const CryptoDashboardPage: React.FC = () => {
 
   if (!state.loaded) {
     return (
-      <Page>
+      <>
+        <DocumentTitle>Cluster Cryptography</DocumentTitle>
         <PageSection>
           <div className="crypto-dashboard__loading">
             <Spinner size="xl" />
             <p>Loading cluster crypto configuration…</p>
           </div>
         </PageSection>
-      </Page>
+      </>
     );
   }
 
   return (
-    <Page>
+    // No <Page> wrapper: the console host already renders the Page chrome
+    // (masthead, sidebar, main area) around plugin routes. A nested Page
+    // adds a second PatternFly page layout layer with its own padding
+    // context — which shifted the dashboard content to the right.
+    <>
+      <DocumentTitle>Cluster Cryptography</DocumentTitle>
       <PageSection variant="default">
         <Title headingLevel="h1" size="2xl">
           Cluster Cryptography
@@ -124,7 +130,7 @@ const CryptoDashboardPage: React.FC = () => {
           rescan={probe.rescan}
         />
       </PageSection>
-    </Page>
+    </>
   );
 };
 
