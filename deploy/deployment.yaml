@@ -22,7 +22,10 @@ spec:
     spec:
       containers:
         - name: crypto-dashboard
-          image: crypto-dashboard:latest
+          # In-cluster reference to the integrated image registry; the pod's
+          # service account can pull from its own namespace by default.
+          image: image-registry.openshift-image-registry.svc:5000/crypto-dashboard/crypto-dashboard:v0.1.0
+          imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 9443
               protocol: TCP
