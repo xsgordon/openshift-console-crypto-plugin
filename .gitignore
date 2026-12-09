@@ -19,6 +19,9 @@ Thumbs.db
 # npm
 npm-debug.log*
 
+# PM workflow artifacts (RFE drafts etc.) — intentionally untracked
+artifacts/
+
 # Environment
 .env
 .env.local
