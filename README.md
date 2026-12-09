@@ -47,7 +47,8 @@ For design rationale, detection limits, and the validation history, see
 
 ## Architecture
 
-- **Browser side** (Next: static assets served by the plugin pod) — reads
+- **Browser side** (the plugin bundle — static assets served from the plugin
+  pod) — reads
   cluster config and certificates through the console's authenticated proxy
   (`useK8sWatchResource` / `consoleFetch`). No backend needed for the
   configuration and certificate views.
