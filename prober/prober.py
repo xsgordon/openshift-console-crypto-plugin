@@ -89,6 +89,24 @@ def parse_negotiated_group(output):
     return None
 
 
+def group_from_output(output):
+    """The negotiated group ONLY when the forced-group handshake actually
+    succeeded (pure).
+
+    s_client prints 'Negotiated TLS1.3 group: <NULL>' even on FAILED
+    handshakes (e.g. the server lacks the group), and a bare <NULL> must
+    never count as post-quantum evidence.
+    """
+    if not output:
+        return None
+    if "Cipher is (NONE)" in output:
+        return None
+    group = parse_negotiated_group(output)
+    if not group or group == "<NULL>":
+        return None
+    return group
+
+
 def s_client_accepted(output):
     """Did the s_client -brief handshake complete? (pure)"""
     if not output:
@@ -234,7 +252,7 @@ def probe_target(target):
     pq_group = None
     if t13 and openssl_has_ml_kem():
         outg = _run_s_client(host, port, sni, ["-groups", ML_KEM_GROUP], brief=False)
-        pq_group = parse_negotiated_group((outg or b"").decode(errors="replace"))
+        pq_group = group_from_output((outg or b"").decode(errors="replace"))
 
     result["verdict"] = probe_verdict(t12, t13, pq_group is not None, last_error)
     result["tls12Accepted"] = t12
@@ -390,6 +408,17 @@ def selftest():
     check("group parsed", parse_negotiated_group("Negotiated TLS1.3 group: X25519MLKEM768\n"),
           "X25519MLKEM768")
     check("no group line -> None", parse_negotiated_group("New, TLSv1.3, Cipher is TLS_AES_128_GCM_SHA256"), None)
+    check("literal <NULL> line -> None",
+          parse_negotiated_group("Negotiated TLS1.3 group: <NULL>"), "<NULL>")
+    check("group on FAILED handshake -> None (real-bug regression)",
+          group_from_output("Negotiated TLS1.3 group: <NULL>\nNew, (NONE), Cipher is (NONE)"),
+          None)
+    check("group on success -> X25519MLKEM768",
+          group_from_output("Negotiated TLS1.3 group: X25519MLKEM768\nNew, TLSv1.3, Cipher is TLS_AES_128_GCM_SHA256"),
+          "X25519MLKEM768")
+    check("failed handshake without group line -> None",
+          group_from_output("New, (NONE), Cipher is (NONE)"), None)
+    check("empty output -> None", group_from_output(None), None)
     check("established -> accepted", s_client_accepted(b"CONNECTION ESTABLISHED\nProtocol version: TLSv1.3\n"), True)
     check("protocol-version alert -> rejected",
           s_client_accepted(b"CONNECTION ESTABLISHED\ntlsv1 alert protocol version:  SSL alert number 70\nNew, (NONE), Cipher is (NONE)"),

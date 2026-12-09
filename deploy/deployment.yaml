@@ -27,7 +27,7 @@ spec:
         - name: crypto-dashboard
           # In-cluster reference to the integrated image registry; the pod's
           # service account can pull from its own namespace by default.
-          image: image-registry.openshift-image-registry.svc:5000/crypto-dashboard/crypto-dashboard:v0.2.1
+          image: image-registry.openshift-image-registry.svc:5000/crypto-dashboard/crypto-dashboard:v0.2.2
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 9443
@@ -48,7 +48,7 @@ spec:
               subPath: nginx.conf
               readOnly: true
         - name: tls-prober
-          image: image-registry.openshift-image-registry.svc:5000/crypto-dashboard/tls-prober:v0.2.0
+          image: image-registry.openshift-image-registry.svc:5000/crypto-dashboard/tls-prober:v0.2.2
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 8080
@@ -105,6 +105,9 @@ data:
       ssl_protocols TLSv1.3;
       ssl_ciphers 'ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305';
       ssl_prefer_server_ciphers on;
+  # nginx 1.24 ssl_ecdh_curve "auto" predates ML-KEM (pins X25519:P-256:P-384);
+  # offer the PQ hybrid group explicitly so we practice what we preach.
+  ssl_ecdh_curve X25519MLKEM768:X25519:P-256:P-384;
       ssl_session_timeout 1d;
       ssl_session_cache shared:SSL:10m;
       ssl_session_tickets off;
