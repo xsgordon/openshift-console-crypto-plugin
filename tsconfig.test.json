@@ -1,0 +1,23 @@
+{
+  "compilerOptions": {
+    "target": "es2020",
+    "module": "commonjs",
+    "moduleResolution": "node",
+    "jsx": "react-jsx",
+    "strict": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "baseUrl": ".",
+    "paths": {
+      "@/*": ["src/*"]
+    },
+    "outDir": ".test-build",
+    "lib": ["es2020", "dom"]
+  },
+  "include": [
+    "src/utils/certParser.ts",
+    "src/utils/pqDetection.ts",
+    "src/utils/constants.ts",
+    "src/models/types.ts"
+  ]
+}

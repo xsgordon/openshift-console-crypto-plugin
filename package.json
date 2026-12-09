@@ -10,6 +10,7 @@
     "build": "npm run clean && NODE_ENV=production webpack",
     "build:dev": "npm run clean && webpack",
     "typecheck": "tsc --noEmit",
+    "test:detection": "npx tsc -p tsconfig.test.json && echo '{\"type\": \"commonjs\"}' > .test-build/package.json && node scripts/test-cert-detection.cjs",
     "lint": "eslint src/ --ext .ts,.tsx",
     "lint:fix": "eslint src/ --ext .ts,.tsx --fix"
   },

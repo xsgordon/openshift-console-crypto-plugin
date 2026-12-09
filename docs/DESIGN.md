@@ -442,7 +442,9 @@ Key findings that have been addressed:
    it returns the raw OID dotted string (e.g. `2.16.840.1.101.3.4.3.18`) in
    `algorithm.name`. The hardcoded OID constants in
    `src/utils/constants.ts` are therefore required and correct; detection
-   maps OIDs to friendly names (ML-DSA-44/65/87, ML-KEM-512/768/1024).
+   maps OIDs to friendly names (ML-DSA-44/65/87, ML-KEM-512/768/1024) and is
+   verified empirically against an OpenSSL 3.5–generated ML-DSA-65
+   certificate (`npm run test:detection`).
 
 3. **Scalability**: Clusters with thousands of routes or secrets need
    pagination / lazy loading in the certificate inventory.
