@@ -124,17 +124,3 @@ export interface IngressControllerResource extends K8sResourceCommon {
     };
   };
 }
-
-export interface EtcdResource extends K8sResourceCommon {
-  spec?: {
-    // etcd operator doesn't expose a TLS profile directly in all versions,
-    // but observedConfig may reveal cipher preferences.
-  };
-  status?: {
-    conditions?: Array<{
-      type: string;
-      status: string;
-      message?: string;
-    }>;
-  };
-}

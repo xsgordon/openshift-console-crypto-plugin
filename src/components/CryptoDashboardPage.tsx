@@ -44,7 +44,7 @@ const CryptoDashboardPage: React.FC = () => {
 
   return (
     <Page>
-      <PageSection variant="light">
+      <PageSection variant="default">
         <Title headingLevel="h1" size="2xl">
           Cluster Cryptography Dashboard
         </Title>

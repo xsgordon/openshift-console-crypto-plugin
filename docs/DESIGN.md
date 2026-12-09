@@ -219,8 +219,8 @@ src/
 | Layer | Choice | Rationale |
 |-------|--------|-----------|
 | Framework | React 18 + TypeScript | Console SDK requirement |
-| UI library | PatternFly 5 | Console standard; consistent look & feel |
-| Console integration | `@openshift-console/dynamic-plugin-sdk` | Required for dynamic plugins |
+| UI library | PatternFly 6 | Console 4.23 standard; components are shared with the console host at runtime via Module Federation |
+| Console integration | `@openshift-console/dynamic-plugin-sdk` 4.23.x | Required for dynamic plugins; targets the current stable console |
 | Build | Webpack 5 + `@openshift-console/dynamic-plugin-sdk-webpack` | Standard console plugin build chain |
 | Certificate parsing | `@peculiar/x509` (or `asn1js` + `pkijs`) | Client-side X.509 parsing for signature algorithm extraction |
 | Container | `nginx` serving static assets | Standard console plugin deployment pattern |
@@ -372,8 +372,11 @@ fixed in the codebase:
    `resourceVersion`-based fingerprint to skip redundant parses; added
    cleanup via cancellation flag.
 
-6. **`plugin-metadata.ts` used named export** — The console SDK webpack
-   plugin expects a default export. **Fixed:** changed to `export default`.
+6. **`plugin-metadata.ts` was not the SDK metadata source** — The console
+   SDK webpack plugin reads plugin metadata from a `consolePlugin` key in
+   `package.json`, not from a separate file. **Fixed:** metadata moved to
+   `package.json` (`consolePlugin` key, matching the upstream
+   `dynamic-demo-plugin` template); `plugin-metadata.ts` removed.
 
 7. **Node `group` ambiguity** — `NodeModel.apiGroup || undefined` obscured
    intent for core API resources. **Fixed:** explicit `group: undefined`.
@@ -429,14 +432,17 @@ Key findings that have been addressed:
 
 ## Open Questions
 
-1. **Certificate parsing in-browser**: The `tls.crt` field in Secrets is
-   base64-encoded PEM. Parsing X.509 in JS is feasible but adds bundle size.
-   Evaluate whether a lightweight ASN.1 parser suffices versus a full PKIX
-   library.
+1. **Certificate parsing in-browser** — *Resolved (Phase 2).* `@peculiar/x509`
+   is used and verified: it parses cert chains from base64 PEM correctly and
+   degrades gracefully on malformed input. It adds ~210 KiB to the plugin
+   bundle (an isolated vendor chunk).
 
-2. **ML-KEM / ML-DSA OIDs**: The NIST final OIDs for ML-KEM and ML-DSA are
-   standardized but library support in JS is recent. We may need to hardcode
-   OID constants if the parsing library doesn't recognize them yet.
+2. **ML-KEM / ML-DSA OIDs** — *Resolved (Phase 2).* `@peculiar/x509` (1.12)
+   does **not** recognize FIPS 203/204 algorithm OIDs: for such certificates
+   it returns the raw OID dotted string (e.g. `2.16.840.1.101.3.4.3.18`) in
+   `algorithm.name`. The hardcoded OID constants in
+   `src/utils/constants.ts` are therefore required and correct; detection
+   maps OIDs to friendly names (ML-DSA-44/65/87, ML-KEM-512/768/1024).
 
 3. **Scalability**: Clusters with thousands of routes or secrets need
    pagination / lazy loading in the certificate inventory.

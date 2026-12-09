@@ -8,7 +8,7 @@ WORKDIR /opt/app-root/src
 COPY package.json package-lock.json* ./
 RUN if [ -f package-lock.json ]; then npm ci --ignore-scripts; else npm install --ignore-scripts; fi
 
-COPY tsconfig.json webpack.config.ts plugin-metadata.ts console-extensions.json ./
+COPY tsconfig.json webpack.config.js console-extensions.json ./
 COPY src/ src/
 
 RUN npm run build

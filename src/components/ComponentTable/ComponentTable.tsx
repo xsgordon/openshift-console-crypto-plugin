@@ -27,7 +27,7 @@ function readinessBadge(status: ReadinessStatus): React.ReactNode {
     case 'ready':
       return <Label color="green">Ready</Label>;
     case 'partial':
-      return <Label color="gold">Partial</Label>;
+      return <Label color="orange">Partial</Label>;
     case 'not-ready':
       return <Label color="red">Not Ready</Label>;
     default:
