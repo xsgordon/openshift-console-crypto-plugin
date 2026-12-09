@@ -25,9 +25,10 @@ spec:
       serviceAccountName: crypto-dashboard-prober
       containers:
         - name: crypto-dashboard
-          # In-cluster reference to the integrated image registry; the pod's
-          # service account can pull from its own namespace by default.
-          image: image-registry.openshift-image-registry.svc:5000/crypto-dashboard/crypto-dashboard:v0.2.3
+          # Prebuilt public images on Quay; to deploy from source instead,
+          # build with the repo Containerfiles and push to a registry you
+          # control, then update this and the tls-prober reference.
+          image: quay.io/xsgordon/openshift-console-crypto-plugin:v0.2.3
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 9443
@@ -48,7 +49,7 @@ spec:
               subPath: nginx.conf
               readOnly: true
         - name: tls-prober
-          image: image-registry.openshift-image-registry.svc:5000/crypto-dashboard/tls-prober:v0.2.2
+          image: quay.io/xsgordon/openshift-console-crypto-plugin-tls-prober:v0.2.3
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 8080

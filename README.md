@@ -110,33 +110,47 @@ private keys are never committed.
 
 ## Deploy
 
-Requires an OpenShift cluster (built for a 5.x console) and
-`oc`/`podman` on your workstation.
+Requires an OpenShift cluster (built for a 5.x console).
+
+### Quick start — prebuilt images
+
+Prebuilt images are published on Quay (`v0.2.3`, plus `latest`):
+
+- `quay.io/xsgordon/openshift-console-crypto-plugin` — frontend
+- `quay.io/xsgordon/openshift-console-crypto-plugin-tls-prober` — sidecar
+
+The manifests reference them directly, so deployment is three commands —
+RBAC first (the prober's ServiceAccount), then the pod, then the plugin:
 
 ```sh
-# Build both images
-podman build -t crypto-dashboard:v0.2.2 .
-podman build -t tls-prober:v0.2.2 -f prober/Containerfile .
-
-# Push to the cluster's integrated registry (adjust the route host)
-oc registry login
-REG=$(oc get route default-route -n openshift-image-registry -o jsonpath='{.spec.host}')
-podman tag crypto-dashboard:v0.2.2 $REG/crypto-dashboard/crypto-dashboard:v0.2.2
-podman tag tls-prober:v0.2.2    $REG/crypto-dashboard/tls-prober:v0.2.2
-podman push $REG/crypto-dashboard/crypto-dashboard:v0.2.2
-podman push $REG/crypto-dashboard/tls-prober:v0.2.2
-
-# Apply — RBAC first (the prober's ServiceAccount), then the deployment
 oc apply -f deploy/rbac.yaml
 oc apply -f deploy/deployment.yaml
 oc apply -f deploy/consoleplugin.yaml
 ```
 
+### Build from source
+
+```sh
+podman build -t crypto-dashboard:vX.Y.Z .
+podman build -t tls-prober:vX.Y.Z -f prober/Containerfile
+
+# Push to a registry your cluster can reach, then update the two image
+# references in deploy/deployment.yaml to match. Example with the
+# cluster's integrated registry:
+oc registry login
+REG=$(oc get route default-route -n openshift-image-registry -o jsonpath='{.spec.host}')
+podman tag crypto-dashboard:vX.Y.Z $REG/crypto-dashboard/crypto-dashboard:vX.Y.Z
+podman tag tls-prober:vX.Y.Z    $REG/crypto-dashboard/tls-prober:vX.Y.Z
+podman push $REG/crypto-dashboard/crypto-dashboard:vX.Y.Z
+podman push $REG/crypto-dashboard/tls-prober:vX.Y.Z
+```
+
 Notes:
 
 - OpenShift 5.x auto-loads existing `ConsolePlugin` CRs (no 4.x-style
-  `spec.plugins` allowlist). The custom CA from a registry default-route may
-  need to be trusted for the push (see `containers/certs.d`).
+  `spec.plugins` allowlist).
+- The custom CA from a registry default-route may need to be trusted for
+  an integrated-registry push (see `containers/certs.d`).
 - The plugin pod runs two containers: nginx serving the plugin assets with
   TLS 1.3-only and an explicit `X25519MLKEM768` curve list, and the prober.
 - RBAC for the *browser* views is simply the logged-in user's own
