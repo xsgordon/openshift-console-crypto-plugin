@@ -124,8 +124,13 @@ the console's authenticated proxy. No backend component is needed.
 
 ### Navigation
 
-The plugin adds a top-level nav item under **Administration → Crypto
-Dashboard** (or optionally under **Home → Overview** as an additional tab).
+The plugin contributes a nav item **inside the built-in Administration
+section** — **Administration → Crypto Dashboard**, positioned directly
+after **Cluster Settings** (matching where the API server TLS profile is
+edited). It does *not* create its own nav section. Nav items join
+sections purely by ID string match; the built-in section IDs (`administration`,
+its neighbors like `clustersettings`, etc.) come from the console's own
+static `console-extensions.json` (verified against `release-5.0`).
 
 ### Dashboard Page Layout
 
