@@ -243,6 +243,43 @@ src/
 
 ---
 
+## Testing
+
+`npm run test:detection` compiles the `src/utils` pipeline to plain
+CommonJS (tsconfig.test.json) and runs `scripts/test-cert-detection.cjs`
+— **92 checks** across five areas:
+
+1. **Certificate parsing** — real fixture certificates (including an
+   OpenSSL 3.5–generated ML-DSA-65 cert) run through the actual parser:
+   OID → friendly-name mapping, key sizes (RSA / P-256 / P-384), chain
+   bundles, malformed-base64 and non-PEM rejection, and the 20-cert
+   bundle cap (DoS guard).
+2. **Node OS PQ inference** — RHCOS 9.8/9.4, RHEL 10, and
+   missing/unparseable OS images.
+3. **ML-KEM inference** — role-to-node mapping, unlabelled-node
+   fallback, unknown-tier handling, enabled/enforced vs. offered
+   (partials), TLS 1.3 gating.
+4. **TLS profile matrix** — Old/Intermediate/Modern/Custom profiles,
+   `VersionTLSxx` parsing, OCP version → platform default (4.x
+   Intermediate, ≥5.0 Modern).
+5. **Integration scenarios** — the full pure pipeline
+   (resolve → components → inference → aggregates) against two whole
+   clusters: the live-verified OpenShift 5.0.3 validation cluster
+   (TLS 1.3 minimum + ML-KEM everywhere, classical certificates), and
+   an OCP 4.19 / RHCOS 9.4 cluster guarding against 4.x behavior
+   regressions.
+
+**Not covered** by this harness (documented honestly): the React hooks'
+`useK8sWatchResource` wiring and PatternFly rendering — those need a
+browser against a live console (future E2E work), as does live TLS
+probing; the integration scenarios encode the outcomes that were
+verified live against the validation cluster instead.
+
+Fixtures are throwaway certs with no real material; only public
+certificates (never private keys) are committed under `tests/fixtures/`.
+
+---
+
 ## Deployment
 
 The plugin is deployed as a standard OpenShift dynamic console plugin:

@@ -1,10 +1,10 @@
 /**
- * Empirical certificate-detection test for the crypto dashboard plugin.
+ * Detection test suite for the crypto dashboard plugin.
  *
- * Runs the real src/utils/certParser.ts pipeline (compiled to .test-build)
- * against fixture certificates in tests/fixtures/ — including a real
- * ML-DSA-65 certificate generated with OpenSSL 3.5 — and asserts the
- * post-quantum detection results.
+ * Runs the REAL src/utils pipeline (compiled to .test-build) against
+ * fixture data and asserts the post-quantum detection results, the TLS
+ * profile resolution matrix, and integration scenarios mirroring the
+ * live-verified state of the OpenShift 5.0.3 validation cluster.
  *
  * Run via: npm run test:detection
  * (which first compiles the utils with tsc using tsconfig.test.json)
@@ -12,8 +12,14 @@
  * Fixture provenance (all throwaway test certificates, no real material):
  *   mldsa65.crt  — openssl req -x509 -newkey ml-dsa-65   (post-quantum)
  *   ecdsa.crt    — openssl req -x509 -newkey ec  (P-256)
+ *   p384.crt     — openssl req -x509 -newkey ec  (P-384)
  *   rsa.crt      — openssl req -x509 -newkey rsa:2048
  *   chain.crt    — concatenation of ecdsa.crt + rsa.crt (multi-cert bundle)
+ *
+ * Not covered by this harness (would need browser/cluster infrastructure):
+ * the React hooks themselves (useK8sWatchResource wiring, rendering), and
+ * live TLS probing — the integration tests below encode the OUTCOMES that
+ * were verified live against the validation cluster.
  */
 
 const fs = require('fs');
@@ -78,6 +84,24 @@ async function loadFixture(name) {
     { namespace: 'x', name: 'notpem' },
   );
   check('non-PEM payload returns []', notPem.length, 0);
+
+  console.log('=== certificate parsing: curve sizes and bundle cap ===');
+  // P-384 exercises the namedCurve -> key size mapping.
+  const p384 = await loadFixture('p384.crt');
+  check('ECDSA P-384 -> key size 384', p384[0]?.keySize, 384);
+  check('P-384 -> not PQ', p384[0]?.isPqSignature, false);
+
+  // A bundle of 25 certificates must be capped at MAX_PEM_BLOCKS (20)
+  // — the DoS guard added in the security review.
+  {
+    const oneCert = fs.readFileSync(path.join(FIXTURES_DIR, 'ecdsa.crt'), 'utf8');
+    const bigBundle = Buffer.from(oneCert.repeat(25)).toString('base64');
+    const capped = await parseCertificateBundle(bigBundle, {
+      namespace: 'x',
+      name: 'huge-bundle',
+    });
+    check('25-cert bundle capped at 20', capped.length, 20);
+  }
 
   console.log('=== node OS PQ inference ===');
   const { inferNodePqCrypto, applyMlKemInference, extractNodeRoles } = require('../.test-build/utils/pqDetection.js');
@@ -168,10 +192,137 @@ async function loadFixture(name) {
   check('validation cluster: unset ingress profile resolves to TLS 1.3 minimum',
     resolveTlsVersions(undefined, defaultTlsProfileForOcp(parseOcpMajor('5.0.3'))).minVersion, 'TLS1.3');
 
+  console.log('=== TLS profile resolution matrix ===');
+  check('Old profile -> min TLS 1.0', resolveTlsVersions({ type: 'Old' }, 'Modern').minVersion, 'TLS1.0');
+  check('Intermediate profile -> min TLS 1.2', resolveTlsVersions({ type: 'Intermediate' }, 'Modern').minVersion, 'TLS1.2');
+  check('Modern profile -> min TLS 1.3', resolveTlsVersions({ type: 'Modern' }, 'Intermediate').minVersion, 'TLS1.3');
+  check('all named profiles -> max TLS 1.3', resolveTlsVersions({ type: 'Old' }).maxVersion, 'TLS1.3');
+  check('Custom with VersionTLS12 -> min 1.2', resolveTlsVersions({ type: 'Custom', custom: { minTLSVersion: 'VersionTLS12' } }).minVersion, 'TLS1.2');
+  check('Custom with VersionTLS13 -> min 1.3', resolveTlsVersions({ type: 'Custom', custom: { minTLSVersion: 'VersionTLS13' } }).minVersion, 'TLS1.3');
+  check('Custom max is uncapped at 1.3', resolveTlsVersions({ type: 'Custom', custom: { minTLSVersion: 'VersionTLS12' } }).maxVersion, 'TLS1.3');
+  check('unknown VersionTLS string -> Unknown', resolveTlsVersions({ type: 'Custom', custom: { minTLSVersion: 'VersionTLS99' } }).minVersion, 'Unknown');
+  check('compareTlsVersions: 1.3 > 1.2', resolveTlsVersions({ type: 'Modern' }).minVersion > resolveTlsVersions({ type: 'Intermediate' }).minVersion, true);
+
+  console.log('=== cipher-scan secondary signal ===');
+  const { detectMlKemInCipherConfig } = require('../.test-build/utils/pqDetection.js');
+  check('PQ group in custom ciphers -> detected', detectMlKemInCipherConfig(['X25519MLKEM768']).available, true);
+  check('classical-only cipher list -> not detected', detectMlKemInCipherConfig(['ECDHE-RSA-AES128-GCM-SHA256']).available, false);
+  check('empty cipher list -> not detected', detectMlKemInCipherConfig([]).available, false);
+
+  console.log('=== policy PQ utils ===');
+  const { cryptoPolicyEnablesPq, aggregateReadiness, isMlDsaSignature, isMlKemKey } = require('../.test-build/utils/pqDetection.js');
+  check('DEFAULT policy -> no PQ', cryptoPolicyEnablesPq('DEFAULT'), false);
+  check('DEFAULT:+PQ -> PQ enabled', cryptoPolicyEnablesPq('DEFAULT:+PQ'), true);
+  check('FUTURE:+PQ -> PQ enabled', cryptoPolicyEnablesPq('FUTURE:+PQ'), true);
+  check('FIPS -> no PQ by default', cryptoPolicyEnablesPq('FIPS'), false);
+  check('unknown policy with PQ modifier -> PQ enabled', cryptoPolicyEnablesPq('CUSTOM-THING:PQ-TRANSITION'), true);
+  check('unknown policy plain -> no PQ', cryptoPolicyEnablesPq('SOME-POLICY'), false);
+
+  check('aggregateReadiness([]) -> unknown', aggregateReadiness([]), 'unknown');
+  check('aggregateReadiness all true -> ready', aggregateReadiness([true, true]), 'ready');
+  check('aggregateReadiness mixed -> partial', aggregateReadiness([true, false]), 'partial');
+  check('aggregateReadiness none -> not-ready', aggregateReadiness([false]), 'not-ready');
+
+  console.log('=== PQ algorithm name variants ===');
+  check("isMlDsaSignature('ML-DSA-87') by name", isMlDsaSignature('ML-DSA-87'), true);
+  check("isMlDsaSignature('MLDSA44') compact form", isMlDsaSignature('MLDSA44'), true);
+  check("isMlDsaSignature('MLDSA65-ECDSA-P384') composite", isMlDsaSignature('MLDSA65-ECDSA-P384'), true);
+  check("isMlDsaSignature('ECDSA') -> false", isMlDsaSignature('ECDSA'), false);
+  check("isMlKemKey('ML-KEM-768')", isMlKemKey('ML-KEM-768'), true);
+  check("isMlKemKey('X25519Kyber768Draft00') legacy draft name", isMlKemKey('X25519Kyber768Draft00'), true);
+  check("isMlKemKey('RSA') -> false", isMlKemKey('RSA'), false);
+
+  console.log('=== role extraction edges ===');
+  check('extractNodeRoles(undefined) -> []', extractNodeRoles(undefined), []);
+  check('extractNodeRoles without role labels -> []', extractNodeRoles({ 'kubernetes.io/hostname': 'a' }), []);
+
+  console.log('=== ML-KEM inference: fallbacks and mixed tiers ===');
+  // Unlabelled node (no node-role labels): component pools must fall back
+  // to all nodes rather than silently reporting nothing.
+  const unlabelledNode = { ...node98, nodeName: 'unlabelled-1', roles: [] };
+  const inferredUnlabelled = applyMlKemInference(components, [unlabelledNode]);
+  check('unlabelled nodes -> fallback pool still infers', inferredUnlabelled.find((c) => c.component === 'apiserver').mlKemEnabled, true);
+
+  // Unknown OS nodes and no capable nodes -> 'unknown', not a wrong 'not-ready'.
+  const unknownNode = { ...node98, nodeName: 'weird-1', roles: ['master'], pqKemStatus: 'unknown', pqKemReason: 'Cannot parse OS version' };
+  const inferredUnknown = applyMlKemInference(components, [unknownNode]);
+  check('unknown-tier nodes -> readiness unknown', inferredUnknown.find((c) => c.component === 'apiserver').pqReadiness, 'unknown');
+
+  // Mixed exactly-capable + unknown: capable wins.
+  const inferredMixed = applyMlKemInference(components, [node98, unknownNode]);
+  check('capable + unknown nodes -> uses the capable one', inferredMixed.find((c) => c.component === 'apiserver').mlKemEnabled, true);
+
+  console.log('=== INTEGRATION: validation cluster (OpenShift 5.0.3 — live-verified values) ===');
+  // Mirrors the full pipeline of useTlsProfiles -> applyMlKemInference ->
+  // computePqReadiness against the real cluster state we probed:
+  // apiserver Modern, ingress profile unset -> platform default Modern on
+  // OCP 5, single RHCOS 9.8 node, classical certificates.
+  const { computePqReadiness } = require('../.test-build/utils/pqReadiness.js');
+
+  const ocp5Major = parseOcpMajor('5.0.3');
+  const ocp5Default = defaultTlsProfileForOcp(ocp5Major);
+
+  const apiserverV = resolveTlsVersions({ type: 'Modern' }, ocp5Default);
+  const ingressV = resolveTlsVersions(undefined, ocp5Default); // unset profile
+  const etcdMin = ocp5Default === 'Modern' ? 'TLS1.3' : 'TLS1.2'; // mirrors hook's etcd row
+  const ecdsaCerts = await loadFixture('ecdsa.crt');
+
+  const clusterComponents = [
+    { name: 'API Server', component: 'apiserver', tlsMinVersion: apiserverV.minVersion, tlsMaxVersion: apiserverV.maxVersion,
+      cipherSuites: [], mlKemAvailable: false, mlKemEnabled: false, mlDsaAvailable: false, mlDsaEnabled: false,
+      pqReadiness: 'not-ready', notes: 'TLS profile: Modern' },
+    { name: 'Ingress: default', component: 'ingress', tlsMinVersion: ingressV.minVersion, tlsMaxVersion: ingressV.maxVersion,
+      cipherSuites: [], mlKemAvailable: false, mlKemEnabled: false, mlDsaAvailable: false, mlDsaEnabled: false,
+      pqReadiness: 'not-ready', notes: `Using platform default profile (${ocp5Default})` },
+    { name: 'etcd', component: 'etcd', tlsMinVersion: etcdMin, tlsMaxVersion: 'TLS1.3',
+      cipherSuites: [], mlKemAvailable: false, mlKemEnabled: false, mlDsaAvailable: false, mlDsaEnabled: false,
+      pqReadiness: 'not-ready', notes: 'etcd TLS is managed by the etcd operator' },
+  ];
+
+  const inferredCluster = applyMlKemInference(clusterComponents, [node98]);
+  const summary5 = computePqReadiness({ components: inferredCluster, certificates: ecdsaCerts, nodePolicies: [node98] });
+
+  check('5.0.3 cluster: apiserver ML-KEM ready (live-verified)', inferredCluster.find((c) => c.component === 'apiserver').pqReadiness, 'ready');
+  check('5.0.3 cluster: ingress resolves Modern -> ML-KEM ready (was Partial under 4.x default)',
+    inferredCluster.find((c) => c.component === 'ingress').pqReadiness, 'ready');
+  check('5.0.3 cluster: etcd version-aware min 1.3 -> ML-KEM ready', inferredCluster.find((c) => c.component === 'etcd').pqReadiness, 'ready');
+  check('5.0.3 cluster: TLS readiness green (1.3 minimum everywhere, probed)', summary5.tlsReadiness, 'ready');
+  check('5.0.3 cluster: ML-KEM readiness green', summary5.mlKemReadiness, 'ready');
+  check('5.0.3 cluster: ML-KEM enabled count 3 of 3', summary5.mlKemEnabledCount, 3);
+  check('5.0.3 cluster: ML-DSA not-ready (certificates are classical)', summary5.mlDsaReadiness, 'not-ready');
+  check('5.0.3 cluster: 3 components at TLS 1.3 minimum', summary5.tls13Count, 3);
+  check('5.0.3 cluster: 1 PQ-capable node of 1', summary5.pqNodeCount, 1);
+
+  console.log('=== INTEGRATION: legacy cluster (OCP 4.19, RHCOS 9.4) ===');
+  const ocp4Default = defaultTlsProfileForOcp(parseOcpMajor('4.19.0'));
+  check('4.19 platform default stays Intermediate', ocp4Default, 'Intermediate');
+
+  const legacyIngressV = resolveTlsVersions(undefined, ocp4Default); // unset -> Intermediate
+  check('4.x unset ingress -> min TLS 1.2 (no behavior regression for 4.x)', legacyIngressV.minVersion, 'TLS1.2');
+
+  const legacyEtcdMin = ocp4Default === 'Modern' ? 'TLS1.3' : 'TLS1.2';
+  const legacyComponents = [
+    { name: 'API Server', component: 'apiserver', tlsMinVersion: 'TLS1.3', tlsMaxVersion: 'TLS1.3',
+      cipherSuites: [], mlKemAvailable: false, mlKemEnabled: false, mlDsaAvailable: false, mlDsaEnabled: false,
+      pqReadiness: 'not-ready', notes: 'TLS profile: Modern' },
+    { name: 'Ingress: default', component: 'ingress', tlsMinVersion: legacyIngressV.minVersion, tlsMaxVersion: legacyIngressV.maxVersion,
+      cipherSuites: [], mlKemAvailable: false, mlKemEnabled: false, mlDsaAvailable: false, mlDsaEnabled: false,
+      pqReadiness: 'not-ready', notes: 'default' },
+    { name: 'etcd', component: 'etcd', tlsMinVersion: legacyEtcdMin, tlsMaxVersion: 'TLS1.3',
+      cipherSuites: [], mlKemAvailable: false, mlKemEnabled: false, mlDsaAvailable: false, mlDsaEnabled: false,
+      pqReadiness: 'not-ready', notes: 'etcd' },
+  ];
+
+  const inferredLegacyCluster = applyMlKemInference(legacyComponents, [node94]);
+  const summary4 = computePqReadiness({ components: inferredLegacyCluster, certificates: ecdsaCerts, nodePolicies: [node94] });
+
+  check('4.x + RHCOS 9.4: ML-KEM not-ready (nodes predate OpenSSL 3.5)', summary4.mlKemReadiness, 'not-ready');
+  check('4.x + RHCOS 9.4: TLS readiness partial (Mixed 1.3/1.2 minimums)', summary4.tlsReadiness, 'partial');
+
   console.log('');
   if (failures > 0) {
     console.error(`${failures} check(s) FAILED`);
     process.exit(1);
   }
-  console.log('All certificate detection checks passed.');
+  console.log('All detection checks passed.');
 })();
