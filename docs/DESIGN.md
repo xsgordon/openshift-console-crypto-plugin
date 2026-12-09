@@ -22,7 +22,7 @@ dashboard answers three questions at a glance:
 | **ML-KEM** | Module-Lattice-Based Key-Encapsulation Mechanism (NIST FIPS 203). Post-quantum replacement for ECDH / RSA key exchange. In TLS 1.3 this appears as hybrid key exchange groups (e.g. `X25519MLKEM768`). |
 | **ML-DSA** | Module-Lattice-Based Digital Signature Algorithm (NIST FIPS 204). Post-quantum replacement for ECDSA / RSA signatures. Appears in certificates and TLS authentication. |
 | **Crypto policy** | Node-level system-wide cryptographic policy managed by `update-crypto-policies` on RHEL/CoreOS. Controls which algorithms and protocol versions every application on the node may use. |
-| **TLS security profile** | OpenShift API object (`spec.tlsSecurityProfile`) on `APIServer`, `IngressController`, and `KubeletConfig` CRs that selects a named profile (`Old`, `Intermediate`, `Modern`, `Custom`). |
+| **TLS security profile** | OpenShift API object (`spec.tlsSecurityProfile`) on `APIServer`, `IngressController`, and `KubeletConfig` CRs that selects a named profile (`Old`, `Intermediate`, `Modern`, `Custom`). **Platform default when unset:** OCP 4.x → Intermediate (TLS 1.2 min); OCP ≥ 5.0 → Modern (TLS 1.3 min) — validated live on 5.0.3: router haproxy shows `ssl-min-ver TLSv1.3` with unset profile, and apiserver / etcd / kubelet listeners all reject TLS 1.2 while negotiating `X25519MLKEM768`. The plugin resolves unset profiles against the cluster's `ClusterVersion`. |
 
 ---
 

@@ -17,6 +17,7 @@
   "include": [
     "src/utils/certParser.ts",
     "src/utils/pqDetection.ts",
+    "src/utils/tlsProfiles.ts",
     "src/utils/constants.ts",
     "src/models/types.ts"
   ]

@@ -151,6 +151,23 @@ async function loadFixture(name) {
     'kubernetes.io/hostname': 'x',
   }), ['control-plane', 'worker']);
 
+  console.log('=== platform default TLS profile by OCP version ===');
+  const { resolveTlsVersions, defaultTlsProfileForOcp, parseOcpMajor } = require('../.test-build/utils/tlsProfiles.js');
+
+  check('OCP 5 default profile = Modern', defaultTlsProfileForOcp(5), 'Modern');
+  check('OCP 4 default profile = Intermediate', defaultTlsProfileForOcp(4), 'Intermediate');
+  check('unknown version -> Intermediate fallback', defaultTlsProfileForOcp(0), 'Intermediate');
+  check('parse major from 5.0.3', parseOcpMajor('5.0.3'), 5);
+  check('parse major from 4.19.0', parseOcpMajor('4.19.0'), 4);
+  check('parse major from undefined', parseOcpMajor(undefined), 0);
+  check('unset profile on OCP5 -> min TLS 1.3', resolveTlsVersions(undefined, 'Modern').minVersion, 'TLS1.3');
+  check('unset profile on OCP5 -> max TLS 1.3', resolveTlsVersions(undefined, 'Modern').maxVersion, 'TLS1.3');
+  check('unset profile on OCP4 -> min TLS 1.2', resolveTlsVersions(undefined, 'Intermediate').minVersion, 'TLS1.2');
+  check('explicit Modern profile -> min TLS 1.3 regardless of default', resolveTlsVersions({ type: 'Modern' }, 'Intermediate').minVersion, 'TLS1.3');
+  // The real validation-cluster scenario: unset IngressController profile on 5.0.3
+  check('validation cluster: unset ingress profile resolves to TLS 1.3 minimum',
+    resolveTlsVersions(undefined, defaultTlsProfileForOcp(parseOcpMajor('5.0.3'))).minVersion, 'TLS1.3');
+
   console.log('');
   if (failures > 0) {
     console.error(`${failures} check(s) FAILED`);

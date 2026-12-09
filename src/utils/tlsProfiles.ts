@@ -30,17 +30,44 @@ export function profileMaxVersion(profileType: TlsProfileType): TlsVersion {
 }
 
 /**
- * Resolve the effective min/max TLS versions from a TLS security profile spec.
+ * Parse the OCP major from a ClusterVersion status string (e.g. "5.0.3").
+ * Returns 0 when unknown.
  */
-export function resolveTlsVersions(profile?: {
-  type?: string;
-  custom?: { minTLSVersion?: string };
-}): { minVersion: TlsVersion; maxVersion: TlsVersion } {
+export function parseOcpMajor(version: string | undefined): number {
+  const match = version?.match(/^(\d+)\./);
+  return match ? parseInt(match[1], 10) : 0;
+}
+
+/**
+ * Platform default TLS profile when spec.tlsSecurityProfile is unset.
+ *
+ * OpenShift 5.0 moved the platform default to Modern (TLS 1.3 minimum) —
+ * validated live on 5.0.3: the router's haproxy config shows
+ * `ssl-min-ver TLSv1.3` with an unset profile, and the API server, etcd,
+ * and kubelet listeners all reject TLS 1.2. OpenShift 4.x defaulted to
+ * Intermediate (TLS 1.2 minimum).
+ */
+export function defaultTlsProfileForOcp(ocpMajor: number): TlsProfileType {
+  return ocpMajor >= 5 ? 'Modern' : 'Intermediate';
+}
+
+/**
+ * Resolve the effective min/max TLS versions from a TLS security profile spec.
+ *
+ * `defaultProfile` is the platform default for this cluster's OCP version,
+ * used when the spec does not set a profile (see defaultTlsProfileForOcp).
+ */
+export function resolveTlsVersions(
+  profile?: {
+    type?: string;
+    custom?: { minTLSVersion?: string };
+  },
+  defaultProfile: TlsProfileType = 'Intermediate',
+): { minVersion: TlsVersion; maxVersion: TlsVersion } {
   if (!profile?.type) {
-    // Default when no profile is set is "Intermediate" in OpenShift
     return {
-      minVersion: profileMinVersion('Intermediate'),
-      maxVersion: profileMaxVersion('Intermediate'),
+      minVersion: profileMinVersion(defaultProfile),
+      maxVersion: profileMaxVersion(defaultProfile),
     };
   }
 

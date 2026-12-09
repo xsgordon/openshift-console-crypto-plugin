@@ -84,6 +84,16 @@ export const RouteModel = {
   namespaced: true,
 };
 
+export const ClusterVersionModel = {
+  apiGroup: 'config.openshift.io',
+  apiVersion: 'v1',
+  kind: 'ClusterVersion',
+  abbr: 'CV',
+  plural: 'clusterversions',
+  label: 'ClusterVersion',
+  labelPlural: 'ClusterVersions',
+};
+
 export const MachineConfigModel = {
   apiGroup: 'machineconfiguration.openshift.io',
   apiVersion: 'v1',
