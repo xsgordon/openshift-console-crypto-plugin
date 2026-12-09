@@ -115,6 +115,14 @@ export interface NodeCryptoPolicy {
   policyLevel: string;
   /** Sub-policy modifier if any (e.g. ":+PQ"). */
   subPolicy?: string;
+  /** Node role suffixes from node-role.kubernetes.io/* labels. */
+  roles: string[];
+  /** OS image string from status.nodeInfo.osImage. */
+  osImage?: string;
+  /** Inferred ML-KEM hybrid TLS support of this node. */
+  pqKemStatus: 'yes' | 'no' | 'unknown';
+  /** Human-readable reason for pqKemStatus. */
+  pqKemReason: string;
   /** Whether the policy enables post-quantum algorithms. */
   pqEnabled: boolean;
 }

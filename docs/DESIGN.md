@@ -59,14 +59,30 @@ direct connections to cluster nodes.
 
 ML-KEM and ML-DSA support depends on:
 
-- **OpenSSL version** on each node (≥ 3.5 for native ML-KEM/ML-DSA, or the
-  `oqs-provider` for earlier versions).
-- **Crypto policy sub-policy** enabling PQ algorithm groups.
+- **OS release on each node**: RHCOS/RHEL ≥ 9.8 / 10 ships OpenSSL ≥ 3.5,
+  whose **DEFAULT** crypto policy enables ML-KEM hybrid TLS 1.3 groups
+  (validated live: an OpenShift 5.0.3 / RHCOS 9.8 cluster negotiates
+  `X25519MLKEM768` on both the API server and the router with a stock
+  `openssl s_client`).
+- **TLS 1.3 being offered** by the component (ML-KEM hybrid key exchange is
+  TLS-1.3-only). TLS 1.3 minimum → PQ *enforced*; lower minimum (e.g.
+  Intermediate profile) → PQ *offered* but legacy clients can still
+  negotiate classical-only TLS 1.2.
 - **Certificate chains** signed with ML-DSA (or hybrid schemes).
-- **TLS 1.3** being enabled (ML-KEM hybrid key exchange is TLS-1.3-only).
 
-The plugin infers PQ readiness by cross-referencing the above data sources
-rather than probing endpoints directly.
+**Important detection limitation (validated):** ML-KEM hybrid groups are
+TLS 1.3 *named groups* — they do **not** appear in cipher-suite lists, and
+the OpenShift `tlsSecurityProfile` API exposes only cipher suites (Custom
+profiles only). A cipher-list scan can therefore never confirm PQ key
+exchange. The plugin instead *infers* ML-KEM from node OS facts
+(`status.nodeInfo.osImage`, mapped by component role via
+`node-role.kubernetes.io/*` labels) combined with the component's TLS
+version range. The cipher scan is retained only as a secondary positive
+signal. An optional annotation (`crypto-dashboard.openshift.io/policy`)
+lets an admin declare an explicit policy override per node.
+
+ML-DSA detection remains direct: certificates are parsed in-browser and
+their signature algorithm OIDs checked against FIPS 204.
 
 ---
 
@@ -195,7 +211,7 @@ src/
 ├── hooks/
 │   ├── useClusterCryptoConfig.ts    # Aggregates all crypto data (top-level)
 │   ├── useTlsProfiles.ts           # Watches APIServer, Ingress, Kubelet, Etcd TLS
-│   ├── useCryptoPolicy.ts          # Watches node crypto policies via annotations
+│   ├── useCryptoPolicy.ts          # Derives node PQ facts from OS image + role labels
 │   └── useCertificates.ts          # Watches TLS secrets (5 namespaces), parses certs
 ├── utils/
 │   ├── certParser.ts               # PEM parsing and algorithm extraction

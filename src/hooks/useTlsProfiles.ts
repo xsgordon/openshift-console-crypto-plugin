@@ -3,6 +3,12 @@
  *
  * Returns the TLS configuration for the API server, ingress controllers,
  * and kubelet configs as ComponentCryptoStatus entries.
+ *
+ * NOTE: the mlKem* / pqReadiness fields this hook sets hold only the RAW
+ * cipher-suite scan result. That scan cannot see ML-KEM hybrid groups
+ * (they are TLS 1.3 named groups, and the tlsSecurityProfile API only
+ * exposes cipher suites). The final values are derived from node OS facts
+ * by applyMlKemInference() in useClusterCryptoConfig.
  */
 
 import { useK8sWatchResource } from '@openshift-console/dynamic-plugin-sdk';

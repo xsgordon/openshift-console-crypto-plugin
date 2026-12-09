@@ -79,6 +79,78 @@ async function loadFixture(name) {
   );
   check('non-PEM payload returns []', notPem.length, 0);
 
+  console.log('=== node OS PQ inference ===');
+  const { inferNodePqCrypto, applyMlKemInference, extractNodeRoles } = require('../.test-build/utils/pqDetection.js');
+
+  // Actual osImage string from the OpenShift 5.0.3 validation cluster.
+  const rhcos98 = inferNodePqCrypto('Red Hat Enterprise Linux CoreOS 9.8.20261124-0 (Plow)');
+  check('RHCOS 9.8 -> ML-KEM available', rhcos98.pqKemAvailable, true);
+  check('RHCOS 9.8 -> ML-KEM enabled by default', rhcos98.pqKemEnabled, true);
+  check('RHCOS 9.8 -> version parsed', rhcos98.osVersion, '9.8');
+  check('RHCOS 9.8 -> os name', rhcos98.osName, 'RHCOS');
+
+  const rhcos94 = inferNodePqCrypto('Red Hat Enterprise Linux CoreOS 9.4.20240903.0 (Cortex)');
+  check('RHCOS 9.4 -> ML-KEM not available', rhcos94.pqKemAvailable, false);
+
+  const rhel10 = inferNodePqCrypto('Red Hat Enterprise Linux 10.0 (Coughlan)');
+  check('RHEL 10 -> ML-KEM available', rhel10.pqKemAvailable, true);
+
+  const noOs = inferNodePqCrypto(undefined);
+  check('missing osImage -> unknown', noOs.known, false);
+
+  const weirdOs = inferNodePqCrypto('Some Other Linux');
+  check('unparseable osImage -> unknown', weirdOs.known, false);
+
+  console.log('=== component ML-KEM inference ===');
+  const node98 = {
+    nodeName: 'sno-1',
+    policyLevel: 'DEFAULT (assumed)',
+    roles: ['control-plane', 'master', 'worker'],
+    osImage: 'Red Hat Enterprise Linux CoreOS 9.8.20261124-0 (Plow)',
+    pqKemStatus: 'yes',
+    pqKemReason: rhcos98.reason,
+    pqEnabled: true,
+  };
+  const node94 = {
+    nodeName: 'legacy-1',
+    policyLevel: 'DEFAULT (assumed)',
+    roles: ['worker'],
+    osImage: 'Red Hat Enterprise Linux CoreOS 9.4.20240903.0 (Cortex)',
+    pqKemStatus: 'no',
+    pqKemReason: rhcos94.reason,
+    pqEnabled: false,
+  };
+
+  // Mirrors the validation cluster: apiserver on Modern (min TLS 1.3),
+  // ingress on default Intermediate (min TLS 1.2).
+  const components = [
+    { name: 'API Server', component: 'apiserver', tlsMinVersion: 'TLS1.3', tlsMaxVersion: 'TLS1.3',
+      cipherSuites: [], mlKemAvailable: false, mlKemEnabled: false, pqReadiness: 'not-ready', notes: 'TLS profile: Modern' },
+    { name: 'Ingress: default', component: 'ingress', tlsMinVersion: 'TLS1.2', tlsMaxVersion: 'TLS1.3',
+      cipherSuites: [], mlKemAvailable: false, mlKemEnabled: false, pqReadiness: 'not-ready', notes: 'TLS profile: Intermediate' },
+  ];
+
+  const inferred = applyMlKemInference(components, [node98]);
+  const apiserver = inferred.find((c) => c.component === 'apiserver');
+  const ingress = inferred.find((c) => c.component === 'ingress');
+  check('apiserver on Modern + PQ nodes -> enabled', apiserver.mlKemEnabled, true);
+  check('apiserver on Modern + PQ nodes -> ready (TLS 1.3 enforced)', apiserver.pqReadiness, 'ready');
+  check('ingress on Intermediate + PQ nodes -> enabled', ingress.mlKemEnabled, true);
+  check('ingress on Intermediate + PQ nodes -> partial (legacy clients allowed on 1.2)', ingress.pqReadiness, 'partial');
+
+  const inferredLegacy = applyMlKemInference(components, [node94]);
+  check('PQ-incapable nodes -> apiserver not enabled', inferredLegacy.find((c) => c.component === 'apiserver').mlKemEnabled, false);
+  check('PQ-incapable nodes -> apiserver not-ready', inferredLegacy.find((c) => c.component === 'apiserver').pqReadiness, 'not-ready');
+
+  const inferredEmpty = applyMlKemInference(components, []);
+  check('no node data -> unknown readiness', inferredEmpty.find((c) => c.component === 'apiserver').pqReadiness, 'unknown');
+
+  check('role label extraction', extractNodeRoles({
+    'node-role.kubernetes.io/control-plane': '',
+    'node-role.kubernetes.io/worker': '',
+    'kubernetes.io/hostname': 'x',
+  }), ['control-plane', 'worker']);
+
   console.log('');
   if (failures > 0) {
     console.error(`${failures} check(s) FAILED`);

@@ -11,10 +11,11 @@ import { useTlsProfiles } from './useTlsProfiles';
 import { useCryptoPolicy } from './useCryptoPolicy';
 import { useCertificates } from './useCertificates';
 import { computePqReadiness } from '@/utils/pqReadiness';
+import { applyMlKemInference } from '@/utils/pqDetection';
 
 export function useClusterCryptoConfig(): CryptoDashboardState {
   const {
-    components,
+    components: rawComponents,
     loaded: tlsLoaded,
     error: tlsError,
   } = useTlsProfiles();
@@ -30,6 +31,15 @@ export function useClusterCryptoConfig(): CryptoDashboardState {
     loaded: certLoaded,
     error: certError,
   } = useCertificates();
+
+  // Finalize per-component ML-KEM availability from node OS facts and TLS
+  // capability. The mlKem* fields coming out of useTlsProfiles hold only the
+  // raw cipher-suite scan (which cannot see TLS 1.3 named groups); this is
+  // where the actual inference happens.
+  const components = useMemo(
+    () => applyMlKemInference(rawComponents, nodePolicies),
+    [rawComponents, nodePolicies],
+  );
 
   const loaded = tlsLoaded && nodeLoaded && certLoaded;
   const errors = [tlsError, nodeError, certError].filter(Boolean);

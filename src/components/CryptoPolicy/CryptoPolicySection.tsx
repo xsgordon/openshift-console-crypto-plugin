@@ -53,9 +53,14 @@ export const CryptoPolicySection: React.FC<CryptoPolicySectionProps> = ({
               <DescriptionListGroup key={policy}>
                 <DescriptionListTerm>
                   {policy}{' '}
-                  {nodes[0]?.pqEnabled && (
+                  {nodes[0]?.pqKemStatus === 'yes' && (
                     <Label color="green" isCompact>
-                      PQ Enabled
+                      ML-KEM available
+                    </Label>
+                  )}
+                  {nodes[0]?.pqKemStatus === 'unknown' && (
+                    <Label color="grey" isCompact>
+                      Unknown
                     </Label>
                   )}
                 </DescriptionListTerm>
@@ -67,6 +72,16 @@ export const CryptoPolicySection: React.FC<CryptoPolicySectionProps> = ({
                     label={`${nodes.length} node${nodes.length !== 1 ? 's' : ''}`}
                     aria-label={`${policy}: ${nodes.length} nodes`}
                   />
+                  {nodes[0]?.pqKemReason && (
+                    <div
+                      style={{
+                        fontSize: 'var(--pf-t--global--font--size--xs)',
+                        color: 'var(--pf-t--global--color--200)',
+                      }}
+                    >
+                      {nodes[0].pqKemReason}
+                    </div>
+                  )}
                 </DescriptionListDescription>
               </DescriptionListGroup>
             ))}
