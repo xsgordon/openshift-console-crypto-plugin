@@ -46,7 +46,7 @@ const CryptoDashboardPage: React.FC = () => {
     <Page>
       <PageSection variant="default">
         <Title headingLevel="h1" size="2xl">
-          Cluster Cryptography Dashboard
+          Cluster Cryptography
         </Title>
         <p className="crypto-dashboard__subtitle">
           Cryptographic posture overview — TLS versions, post-quantum key

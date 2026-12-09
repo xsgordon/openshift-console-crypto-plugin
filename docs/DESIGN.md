@@ -125,7 +125,7 @@ the console's authenticated proxy. No backend component is needed.
 ### Navigation
 
 The plugin contributes a nav item **inside the built-in Administration
-section** — **Administration → Crypto Dashboard**, positioned directly
+section** — **Administration → Cryptography**, positioned directly
 after **Cluster Settings** (matching where the API server TLS profile is
 edited). It does *not* create its own nav section. Nav items join
 sections purely by ID string match; the built-in section IDs (`administration`,
@@ -310,7 +310,7 @@ kind: ConsolePlugin
 metadata:
   name: crypto-dashboard
 spec:
-  displayName: "Crypto Dashboard"
+  displayName: "Cryptography"
   backend:
     type: Service
     service:

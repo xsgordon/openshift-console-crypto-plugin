@@ -16,7 +16,7 @@
       "perspective": "admin",
       "section": "administration",
       "insertAfter": "clustersettings",
-      "name": "Crypto Dashboard",
+      "name": "Cryptography",
       "href": "/crypto-dashboard",
       "prefixNamespaced": false
     }

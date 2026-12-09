@@ -41,7 +41,7 @@
   "consolePlugin": {
     "name": "crypto-dashboard",
     "version": "0.1.4",
-    "displayName": "Crypto Dashboard",
+    "displayName": "Cryptography",
     "description": "Cluster cryptographic posture dashboard — TLS versions, ML-KEM readiness, ML-DSA readiness.",
     "exposedModules": {
       "CryptoDashboardPage": "./components/CryptoDashboardPage"

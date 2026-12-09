@@ -3,7 +3,7 @@ kind: ConsolePlugin
 metadata:
   name: crypto-dashboard
 spec:
-  displayName: "Crypto Dashboard"
+  displayName: "Cryptography"
   backend:
     type: Service
     service:
