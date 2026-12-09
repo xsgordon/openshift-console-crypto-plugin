@@ -189,7 +189,7 @@ hardening option in DESIGN.md).
 | 3 | XSS via cert metadata | Low | Mitigated — React auto-escaping |
 | 4 | Dependency supply chain | Low | Accepted — known publishers, audit recommended |
 | 5 | RBAC scope | Info | By design — no elevation |
-| 6 | Serving infrastructure | Low | Hardened — explicit TLS 1.2+, AEAD ciphers, CSP headers |
+| 6 | Serving infrastructure | Low | Hardened — TLS 1.3-only (tightened after the prober flagged our own nginx accepting TLS 1.2), CSP headers |
 | 7 | TLS prober backend | Medium | Mitigated — enumerated targets only, session-gated, bounded |
 
 **Overall assessment:** The plugin's security posture is appropriate for an
