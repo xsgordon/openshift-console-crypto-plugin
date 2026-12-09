@@ -1,0 +1,317 @@
+# OpenShift Console Crypto Dashboard — Design Document
+
+## Overview
+
+A **dynamic console plugin** for OpenShift that gives cluster administrators a
+single-pane-of-glass view of the cryptographic posture of their cluster. The
+dashboard answers three questions at a glance:
+
+1. **Which TLS versions** are negotiated / enforced across cluster components?
+2. **Where is ML-KEM** (post-quantum key encapsulation, FIPS 203) available and
+   enabled — and where is it not?
+3. **Where is ML-DSA** (post-quantum digital signatures, FIPS 204) available and
+   enabled — and where is it not?
+
+---
+
+## Terminology
+
+| Term | Meaning |
+|------|---------|
+| **TLS 1.2 / 1.3** | Transport Layer Security protocol versions. TLS 1.3 is required for post-quantum hybrid key exchange. |
+| **ML-KEM** | Module-Lattice-Based Key-Encapsulation Mechanism (NIST FIPS 203). Post-quantum replacement for ECDH / RSA key exchange. In TLS 1.3 this appears as hybrid key exchange groups (e.g. `X25519MLKEM768`). |
+| **ML-DSA** | Module-Lattice-Based Digital Signature Algorithm (NIST FIPS 204). Post-quantum replacement for ECDSA / RSA signatures. Appears in certificates and TLS authentication. |
+| **Crypto policy** | Node-level system-wide cryptographic policy managed by `update-crypto-policies` on RHEL/CoreOS. Controls which algorithms and protocol versions every application on the node may use. |
+| **TLS security profile** | OpenShift API object (`spec.tlsSecurityProfile`) on `APIServer`, `IngressController`, and `KubeletConfig` CRs that selects a named profile (`Old`, `Intermediate`, `Modern`, `Custom`). |
+
+---
+
+## Data Sources
+
+The plugin reads **only from the Kubernetes / OpenShift API**; it makes no
+direct connections to cluster nodes.
+
+### 1. Cluster-wide TLS configuration
+
+| Resource | API Group | What it tells us |
+|----------|-----------|-----------------|
+| `APIServer` (cluster singleton) | `config.openshift.io/v1` | API server TLS profile, min/max TLS version, cipher suites |
+| `IngressController` (per-controller) | `operator.openshift.io/v1` | Ingress TLS profile, TLS version, cipher suites |
+| `KubeletConfig` (per-pool) | `machineconfiguration.openshift.io/v1` | Kubelet serving TLS profile |
+| `etcd` (cluster singleton) | `operator.openshift.io/v1` | etcd peer & client TLS ciphers |
+
+### 2. Node-level crypto policy
+
+| Resource | API Group | What it tells us |
+|----------|-----------|-----------------|
+| `Node` | `v1` | Node labels / annotations reporting active crypto policy level |
+| `MachineConfig` | `machineconfiguration.openshift.io/v1` | Rendered MC files under `/etc/crypto-policies/` reveal the effective policy (e.g. `DEFAULT`, `FUTURE`, `FIPS`, or a custom sub-policy enabling PQ algorithms) |
+
+### 3. Certificates in use
+
+| Resource | API Group | What it tells us |
+|----------|-----------|-----------------|
+| `Secret` (type `kubernetes.io/tls`) | `v1` | Parse the `tls.crt` PEM to extract signature algorithm (RSA, ECDSA, ML-DSA), key type, and key size |
+| `CertificateSigningRequest` | `certificates.k8s.io/v1` | Pending / approved CSRs with their requested signature algorithms |
+| `Route` | `route.openshift.io/v1` | Inline or referenced certificates on routes; termination type determines where TLS is handled |
+
+### 4. Post-quantum readiness signals
+
+ML-KEM and ML-DSA support depends on:
+
+- **OpenSSL version** on each node (≥ 3.5 for native ML-KEM/ML-DSA, or the
+  `oqs-provider` for earlier versions).
+- **Crypto policy sub-policy** enabling PQ algorithm groups.
+- **Certificate chains** signed with ML-DSA (or hybrid schemes).
+- **TLS 1.3** being enabled (ML-KEM hybrid key exchange is TLS-1.3-only).
+
+The plugin infers PQ readiness by cross-referencing the above data sources
+rather than probing endpoints directly.
+
+---
+
+## Architecture
+
+```
+┌─────────────────────────────────────────────────────┐
+│                   OpenShift Console                  │
+│                                                      │
+│  ┌────────────────────────────────────────────────┐  │
+│  │         Crypto Dashboard Plugin (SPA)          │  │
+│  │                                                │  │
+│  │  ┌──────────┐ ┌──────────┐ ┌───────────────┐  │  │
+│  │  │  TLS     │ │  ML-KEM  │ │   ML-DSA      │  │  │
+│  │  │  Status  │ │  Status  │ │   Status      │  │  │
+│  │  │  Panel   │ │  Panel   │ │   Panel       │  │  │
+│  │  └──────────┘ └──────────┘ └───────────────┘  │  │
+│  │                                                │  │
+│  │  ┌──────────────────────────────────────────┐  │  │
+│  │  │         Component Detail Table           │  │  │
+│  │  │  (API server, ingress, etcd, kubelet,    │  │  │
+│  │  │   routes, nodes, certificates)           │  │  │
+│  │  └──────────────────────────────────────────┘  │  │
+│  └────────────────────────────────────────────────┘  │
+│                        │                             │
+│         Console proxy  │  (k8s API calls)            │
+│                        ▼                             │
+│            Kubernetes / OpenShift API                 │
+└─────────────────────────────────────────────────────┘
+```
+
+The plugin runs **entirely in the browser**. It uses the Console's built-in
+`consoleFetch` / `useK8sWatchResource` hooks to query the cluster API through
+the console's authenticated proxy. No backend component is needed.
+
+---
+
+## UI Design
+
+### Navigation
+
+The plugin adds a top-level nav item under **Administration → Crypto
+Dashboard** (or optionally under **Home → Overview** as an additional tab).
+
+### Dashboard Page Layout
+
+#### Summary Cards (top row)
+
+Three status cards, one per crypto dimension:
+
+| Card | Green | Yellow | Red |
+|------|-------|--------|-----|
+| **TLS Versions** | All components on TLS 1.3 | Mix of TLS 1.2 and 1.3 | Any component below TLS 1.2 or TLS unconfigured |
+| **ML-KEM** | All eligible components have ML-KEM–capable config | Some components ready, others not | No PQ key exchange anywhere |
+| **ML-DSA** | All certificates use ML-DSA (or hybrid) signatures | Some certs use ML-DSA, others classical | No PQ signatures anywhere |
+
+Each card shows:
+- A traffic-light icon (green / yellow / red)
+- A count: "N of M components"
+- A one-line summary
+
+#### Component Table (main area)
+
+A PatternFly `Table` with one row per cluster component:
+
+| Component | TLS Min | TLS Max | Key Exchange | Signature Algo | PQ Ready | Details |
+|-----------|---------|---------|-------------|----------------|----------|---------|
+| API Server | 1.2 | 1.3 | X25519 | ECDSA-P256 | ⚠ Partial | → |
+| Ingress (default) | 1.2 | 1.3 | X25519MLKEM768 | ECDSA-P256 | ⚠ Partial | → |
+| etcd | 1.2 | 1.3 | X25519 | ECDSA-P256 | ✗ No | → |
+| Kubelet (worker) | 1.2 | 1.3 | X25519 | ECDSA-P256 | ✗ No | → |
+| Node: worker-0 | — | — | — | — | ✓ Policy: FUTURE:+PQ | → |
+| Route: my-app | 1.2 | 1.3 | (edge) | RSA-2048 | ✗ No | → |
+
+The **Details** link opens a side panel or detail page showing the full
+configuration, raw resource YAML, and remediation hints.
+
+#### Node Crypto Policy Section
+
+A grouped view of nodes by their effective crypto policy:
+
+```
+┌─────────────────────────────────────────┐
+│  Crypto Policy Distribution             │
+│                                         │
+│  DEFAULT          ████████░░  3 nodes   │
+│  FUTURE:+PQ       ██░░░░░░░░  1 node    │
+│  FIPS             ░░░░░░░░░░  0 nodes   │
+│                                         │
+└─────────────────────────────────────────┘
+```
+
+#### Certificate Inventory
+
+Lists TLS secrets with parsed certificate metadata:
+
+- Subject / issuer
+- Signature algorithm (RSA-SHA256, ECDSA-SHA384, ML-DSA-65, etc.)
+- Key type and size
+- Expiry
+- PQ status badge
+
+---
+
+## Component Breakdown
+
+```
+src/
+├── index.ts                        # Plugin entry — registers extensions
+├── components/
+│   ├── CryptoDashboardPage.tsx      # Main dashboard page component
+│   ├── SummaryCards/
+│   │   ├── TlsStatusCard.tsx        # TLS version summary card
+│   │   ├── MlKemStatusCard.tsx      # ML-KEM readiness card
+│   │   └── MlDsaStatusCard.tsx      # ML-DSA readiness card
+│   ├── ComponentTable/
+│   │   ├── ComponentTable.tsx       # Main component table
+│   │   ├── ComponentRow.tsx         # Individual component row
+│   │   └── ComponentDetailPanel.tsx # Slide-out detail panel
+│   ├── CryptoPolicy/
+│   │   ├── CryptoPolicySection.tsx  # Node crypto policy view
+│   │   └── PolicyDistributionBar.tsx
+│   └── Certificates/
+│       ├── CertificateInventory.tsx # Cert listing
+│       └── CertificateDetail.tsx    # Single cert detail
+├── hooks/
+│   ├── useClusterCryptoConfig.ts    # Aggregates all crypto data
+│   ├── useTlsProfiles.ts           # Watches APIServer, Ingress, Kubelet TLS
+│   ├── useCryptoPolicy.ts          # Watches node crypto policies
+│   ├── useCertificates.ts          # Watches TLS secrets, parses certs
+│   └── usePqReadiness.ts           # Derives PQ readiness from above
+├── utils/
+│   ├── certParser.ts               # PEM parsing and algorithm extraction
+│   ├── tlsProfiles.ts              # Named profile → concrete cipher list
+│   ├── pqDetection.ts              # ML-KEM / ML-DSA detection logic
+│   └── constants.ts                # Cipher suite names, algorithm OIDs, etc.
+├── models/
+│   ├── types.ts                    # TypeScript interfaces
+│   └── resources.ts                # K8s resource model references
+└── styles/
+    └── crypto-dashboard.css         # Component-specific styles
+```
+
+---
+
+## Technology Stack
+
+| Layer | Choice | Rationale |
+|-------|--------|-----------|
+| Framework | React 18 + TypeScript | Console SDK requirement |
+| UI library | PatternFly 5 | Console standard; consistent look & feel |
+| Console integration | `@openshift-console/dynamic-plugin-sdk` | Required for dynamic plugins |
+| Build | Webpack 5 + `@openshift-console/dynamic-plugin-sdk-webpack` | Standard console plugin build chain |
+| Certificate parsing | `@peculiar/x509` (or `asn1js` + `pkijs`) | Client-side X.509 parsing for signature algorithm extraction |
+| Container | `nginx` serving static assets | Standard console plugin deployment pattern |
+
+---
+
+## Deployment
+
+The plugin is deployed as a standard OpenShift dynamic console plugin:
+
+1. **Build** the plugin into static JS/CSS assets.
+2. **Containerize** with an nginx image that serves the assets.
+3. **Deploy** via a `Deployment` + `Service` in the cluster.
+4. **Register** via a `ConsolePlugin` CR that tells the console where to load
+   the plugin from.
+
+```yaml
+apiVersion: console.openshift.io/v1
+kind: ConsolePlugin
+metadata:
+  name: crypto-dashboard
+spec:
+  displayName: "Crypto Dashboard"
+  backend:
+    type: Service
+    service:
+      name: crypto-dashboard
+      namespace: crypto-dashboard
+      port: 9443
+      basePath: /
+```
+
+---
+
+## Phased Delivery
+
+### Phase 1 — TLS Profile Dashboard (MVP)
+- Scaffold the plugin (build, deploy, register).
+- Read `APIServer`, `IngressController`, `KubeletConfig` TLS profiles.
+- Render summary cards and component table with TLS version info.
+- Basic "PQ Ready" column (always "No" until Phase 2 data is available).
+
+### Phase 2 — Post-Quantum Readiness
+- Parse TLS secrets for certificate signature algorithms.
+- Detect ML-KEM–capable cipher suites / key exchange groups in TLS config.
+- Detect ML-DSA certificate signatures.
+- Light up the ML-KEM and ML-DSA summary cards with real data.
+
+### Phase 3 — Node Crypto Policy
+- Read `MachineConfig` for `/etc/crypto-policies/` state.
+- Display per-node crypto policy level.
+- Show policy distribution bar chart.
+
+### Phase 4 — Remediation Guidance
+- For each "not ready" component, suggest the specific configuration change.
+- Link to OpenShift documentation.
+- Optional: "Apply" button to patch resources (requires RBAC).
+
+---
+
+## RBAC Requirements
+
+The plugin runs with the **logged-in user's credentials**. It needs no
+cluster-admin privileges itself; it simply cannot show data the user lacks
+permission to read. For full functionality the user needs:
+
+| Resource | Verbs | Why |
+|----------|-------|-----|
+| `apiservers.config.openshift.io` | `get` | Read API server TLS config |
+| `ingresscontrollers.operator.openshift.io` | `list`, `get` | Read ingress TLS config |
+| `kubeletconfigs.machineconfiguration.openshift.io` | `list`, `get` | Read kubelet TLS config |
+| `etcds.operator.openshift.io` | `get` | Read etcd TLS config |
+| `nodes` | `list` | Read node metadata |
+| `machineconfigs.machineconfiguration.openshift.io` | `list`, `get` | Read crypto policy files |
+| `secrets` | `list`, `get` | Read TLS certificates (namespace-scoped) |
+| `routes.route.openshift.io` | `list` | Read route TLS config |
+
+---
+
+## Open Questions
+
+1. **Certificate parsing in-browser**: The `tls.crt` field in Secrets is
+   base64-encoded PEM. Parsing X.509 in JS is feasible but adds bundle size.
+   Evaluate whether a lightweight ASN.1 parser suffices versus a full PKIX
+   library.
+
+2. **ML-KEM / ML-DSA OIDs**: The NIST final OIDs for ML-KEM and ML-DSA are
+   standardized but library support in JS is recent. We may need to hardcode
+   OID constants if the parsing library doesn't recognize them yet.
+
+3. **Scalability**: Clusters with thousands of routes or secrets need
+   pagination / lazy loading in the certificate inventory.
+
+4. **MachineConfig readability**: The rendered MachineConfig embeds file
+   contents as base64-encoded Ignition payloads. Extracting
+   `/etc/crypto-policies/` state requires decoding Ignition JSON.

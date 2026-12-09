@@ -1,0 +1,31 @@
+[
+  {
+    "type": "console.page/route",
+    "properties": {
+      "exact": true,
+      "path": "/crypto-dashboard",
+      "component": {
+        "$codeRef": "CryptoDashboardPage"
+      }
+    }
+  },
+  {
+    "type": "console.navigation/section",
+    "properties": {
+      "id": "crypto-dashboard-section",
+      "perspective": "admin",
+      "name": "Cryptography"
+    }
+  },
+  {
+    "type": "console.navigation/href",
+    "properties": {
+      "id": "crypto-dashboard",
+      "perspective": "admin",
+      "section": "admin",
+      "name": "Crypto Dashboard",
+      "href": "/crypto-dashboard",
+      "prefixNamespaced": false
+    }
+  }
+]
