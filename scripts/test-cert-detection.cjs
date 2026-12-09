@@ -319,6 +319,43 @@ async function loadFixture(name) {
   check('4.x + RHCOS 9.4: ML-KEM not-ready (nodes predate OpenSSL 3.5)', summary4.mlKemReadiness, 'not-ready');
   check('4.x + RHCOS 9.4: TLS readiness partial (Mixed 1.3/1.2 minimums)', summary4.tlsReadiness, 'partial');
 
+  console.log('=== secret fingerprint (watch-churn dedup contract) ===');
+  // The fingerprint underpins the useCertificates effect: it must be stable
+  // when the console SDK re-emits identical data under a new array identity
+  // (watch churn), and must change when resourceVersions actually change.
+  // Returning the key unchanged while a parse is in flight was the cold-load
+  // empty-inventory bug — the effects contract is documented in the hook.
+  const { computeSecretsFingerprint } = require('../.test-build/utils/secretFingerprint.js');
+
+  const secretA = { metadata: { namespace: 'ns1', name: 'cert-a', resourceVersion: '100' } };
+  const secretB = { metadata: { namespace: 'ns2', name: 'cert-b', resourceVersion: '200' } };
+
+  check('empty list -> empty fingerprint', computeSecretsFingerprint([]), '');
+  check(
+    'identical content, new array identity -> same fingerprint (watch churn)',
+    computeSecretsFingerprint([secretA, secretB]),
+    computeSecretsFingerprint([secretA, secretB]),
+  );
+  check(
+    'ordering does not change the fingerprint',
+    computeSecretsFingerprint([secretA, secretB]) ===
+      computeSecretsFingerprint([secretB, secretA]),
+    true,
+  );
+  check(
+    'resourceVersion change -> new fingerprint (re-parse required)',
+    computeSecretsFingerprint([
+      { metadata: { namespace: 'ns1', name: 'cert-a', resourceVersion: '101' } },
+    ]) !== computeSecretsFingerprint([secretA]),
+    true,
+  );
+  check(
+    'new secret -> new fingerprint',
+    computeSecretsFingerprint([secretA, secretB]) !==
+      computeSecretsFingerprint([secretA]),
+    true,
+  );
+
   console.log('');
   if (failures > 0) {
     console.error(`${failures} check(s) FAILED`);

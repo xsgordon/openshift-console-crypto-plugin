@@ -14,6 +14,7 @@ import type { K8sResourceCommon } from '@openshift-console/dynamic-plugin-sdk';
 import type { CertificateInfo } from '@/models/types';
 import { SecretModel } from '@/models/resources';
 import { parseCertificateBundle } from '@/utils/certParser';
+import { computeSecretsFingerprint } from '@/utils/secretFingerprint';
 
 /**
  * Minimal type for the fields we actually read from TLS secrets.
@@ -110,20 +111,26 @@ export function useCertificates(): {
     apiserverSecrets,
   ]);
 
-  // Track the last-parsed resource versions to avoid redundant parses.
-  const lastVersionRef = useRef<string>('');
+  // Fingerprint of the last secret dataset that finished parsing AND had its
+  // results stored. IMPORTANT: this must only be written AFTER a successful,
+  // non-cancelled parse — never before starting one. Recording it up front
+  // caused a cold-load bug: the first parse is commonly cancelled mid-flight
+  // (a watch websocket event re-triggers the effect while the @peculiar/x509
+  // async chunk is still being fetched), and the cancelled run had already
+  // marked the fingerprint as done, so every subsequent run skipped parsing
+  // and the inventory stayed empty until the hook was remounted (navigate
+  // away and back). See DESIGN.md, Certificate Inventory.
+  const lastParsedKeyRef = useRef<string>('');
 
   useEffect(() => {
     if (!loaded) return;
 
-    // Build a stable fingerprint from resourceVersions
-    const versionKey = allSecrets
-      .map((s) => `${s.metadata?.namespace}/${s.metadata?.name}@${s.metadata?.resourceVersion}`)
-      .sort()
-      .join(',');
+    // Content-based fingerprint: stable across watch churn (new array
+    // identities with identical content), changes when data really changes.
+    const versionKey = computeSecretsFingerprint(allSecrets);
 
-    if (versionKey === lastVersionRef.current) return;
-    lastVersionRef.current = versionKey;
+    // Already parsed and stored for this exact dataset — nothing to do.
+    if (versionKey === lastParsedKeyRef.current) return;
 
     let cancelled = false;
 
@@ -148,6 +155,10 @@ export function useCertificates(): {
         if (!cancelled) {
           setCertificates(results);
           setParseError(undefined);
+          // Mark this dataset as complete only now that the results are
+          // actually stored. If this run was cancelled, the fingerprint is
+          // left stale on purpose so the next effect run re-parses.
+          lastParsedKeyRef.current = versionKey;
         }
       } catch (e) {
         if (!cancelled) {

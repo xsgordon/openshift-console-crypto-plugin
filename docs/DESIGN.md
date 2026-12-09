@@ -190,6 +190,15 @@ Lists TLS secrets with parsed certificate metadata:
 - Expiry
 - PQ status badge
 
+**Async parsing contract** (`useCertificates`): parsing is async (first run
+also fetches the `@peculiar/x509` bundle chunk), so the dedup fingerprint
+must only be recorded **after** a parse completes without cancellation.
+The SDK's watches re-emit new array identities on every websocket event
+even when content is unchanged, so early effect runs are routinely
+cancelled mid-parse; a cancelled run must leave the fingerprint stale so
+the next run re-parses. Recording it up front produced a cold-load bug
+where the inventory stayed empty until the page was revisited (remount).
+
 ---
 
 ## Component Breakdown
