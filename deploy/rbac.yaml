@@ -1,0 +1,42 @@
+# RBAC for the TLS prober sidecar.
+#
+# The prober enumerates targets from the Kubernetes API and performs live
+# TLS handshakes against them. It needs read access to Services (to find
+# TLS ports) and Routes (edge/passthrough/reencrypt hosts) cluster-wide;
+# it reads nothing else. Verbs are read-only lists — no secrets, no pods,
+# no writes.
+
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: crypto-dashboard-prober
+  namespace: crypto-dashboard
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: crypto-dashboard-tls-prober
+  labels:
+    app: crypto-dashboard
+rules:
+  - apiGroups: [""]
+    resources: ["services"]
+    verbs: ["get", "list"]
+  - apiGroups: ["route.openshift.io"]
+    resources: ["routes"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: crypto-dashboard-tls-prober
+  labels:
+    app: crypto-dashboard
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: crypto-dashboard-tls-prober
+subjects:
+  - kind: ServiceAccount
+    name: crypto-dashboard-prober
+    namespace: crypto-dashboard

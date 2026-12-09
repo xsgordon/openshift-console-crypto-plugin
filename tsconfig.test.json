@@ -20,6 +20,7 @@
     "src/utils/pqReadiness.ts",
     "src/utils/tlsProfiles.ts",
     "src/utils/secretFingerprint.ts",
+    "src/utils/tlsProbe.ts",
     "src/utils/constants.ts",
     "src/models/types.ts"
   ]

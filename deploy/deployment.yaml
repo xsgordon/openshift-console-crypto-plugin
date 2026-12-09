@@ -20,11 +20,14 @@ spec:
       labels:
         app: crypto-dashboard
     spec:
+      # The prober sidecar needs the API read role (services, routes).
+      # The nginx container needs no API access, so a shared pod SA is fine.
+      serviceAccountName: crypto-dashboard-prober
       containers:
         - name: crypto-dashboard
           # In-cluster reference to the integrated image registry; the pod's
           # service account can pull from its own namespace by default.
-          image: image-registry.openshift-image-registry.svc:5000/crypto-dashboard/crypto-dashboard:v0.1.5
+          image: image-registry.openshift-image-registry.svc:5000/crypto-dashboard/crypto-dashboard:v0.2.0
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 9443
@@ -44,6 +47,19 @@ spec:
               mountPath: /etc/nginx/nginx.conf
               subPath: nginx.conf
               readOnly: true
+        - name: tls-prober
+          image: image-registry.openshift-image-registry.svc:5000/crypto-dashboard/tls-prober:v0.2.0
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8080
+              protocol: TCP
+          resources:
+            requests:
+              cpu: 10m
+              memory: 64Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
       volumes:
         - name: plugin-serving-cert
           secret:
@@ -103,6 +119,12 @@ data:
         add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'" always;
         location / {
           try_files $uri $uri/ =404;
+        }
+        # Live TLS liveness probing: the browser calls
+        # /api/plugins/crypto-dashboard/probe/... (console proxy) which
+        # nginx forwards to the tls-prober sidecar on localhost.
+        location /probe/ {
+          proxy_pass http://127.0.0.1:8080/;
         }
         location ~ /\. {
           deny all;

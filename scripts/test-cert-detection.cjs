@@ -356,6 +356,33 @@ async function loadFixture(name) {
     true,
   );
 
+  console.log('=== live probe summary and ordering ===');
+  const { summarizeProbe, orderProbeResults } = require('../.test-build/utils/tlsProbe.js');
+
+  const probeResults = [
+    { id: 'service/a/x:443', verdict: 'pq-ready' },
+    { id: 'service/b/y:8443', verdict: 'legacy-tls12' },
+    { id: 'route/c/z', verdict: 'modern-tls13' },
+    { id: 'route/d/w', verdict: 'unreachable' },
+    { id: 'service/e/v:443', verdict: 'legacy-tls12' },
+  ];
+
+  check('summary counts total', summarizeProbe(probeResults).total, 5);
+  check('summary counts legacy (the headline)', summarizeProbe(probeResults).legacyTls12, 2);
+  check('summary flags hasLegacy', summarizeProbe(probeResults).hasLegacy, true);
+  check('summary counts pq-ready', summarizeProbe(probeResults).pqReady, 1);
+  check('empty results -> no legacy', summarizeProbe([]).hasLegacy, false);
+  check(
+    'ordering: worst-first (legacy leads)',
+    orderProbeResults(probeResults).map((r) => r.verdict).slice(0, 2),
+    ['legacy-tls12', 'legacy-tls12'],
+  );
+  check(
+    'ordering: pq-ready sorted last',
+    orderProbeResults(probeResults).map((r) => r.verdict)[4],
+    'pq-ready',
+  );
+
   console.log('');
   if (failures > 0) {
     console.error(`${failures} check(s) FAILED`);

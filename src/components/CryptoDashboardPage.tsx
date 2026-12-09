@@ -17,17 +17,20 @@ import {
   Divider,
 } from '@patternfly/react-core';
 import { useClusterCryptoConfig } from '@/hooks/useClusterCryptoConfig';
+import { useTlsProbe } from '@/hooks/useTlsProbe';
 import { TlsStatusCard } from './SummaryCards/TlsStatusCard';
 import { MlKemStatusCard } from './SummaryCards/MlKemStatusCard';
 import { MlDsaStatusCard } from './SummaryCards/MlDsaStatusCard';
 import { ComponentTable } from './ComponentTable/ComponentTable';
 import { CryptoPolicySection } from './CryptoPolicy/CryptoPolicySection';
 import { CertificateInventory } from './Certificates/CertificateInventory';
+import { LiveProbeSection } from './LiveProbe/LiveProbeSection';
 
 import './CryptoDashboardPage.css';
 
 const CryptoDashboardPage: React.FC = () => {
   const state = useClusterCryptoConfig();
+  const probe = useTlsProbe();
 
   if (!state.loaded) {
     return (
@@ -108,6 +111,18 @@ const CryptoDashboardPage: React.FC = () => {
       {/* Certificate inventory */}
       <PageSection>
         <CertificateInventory certificates={state.certificates} />
+      </PageSection>
+
+      <Divider />
+
+      {/* Live TLS liveness scan (prober sidecar) */}
+      <PageSection>
+        <LiveProbeSection
+          data={probe.data}
+          scanning={probe.scanning}
+          error={probe.error}
+          rescan={probe.rescan}
+        />
       </PageSection>
     </Page>
   );

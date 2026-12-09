@@ -1,0 +1,17 @@
+# TLS liveness prober sidecar for the crypto dashboard plugin.
+#
+# Stdlib-only Python 3 HTTP service that shells out to OpenSSL for real
+# TLS handshakes. The ubi9 python image ships the base RHEL 9 OpenSSL
+# (3.5.x on current 9.x streams), which knows the ML-KEM hybrid group.
+FROM registry.access.redhat.com/ubi9/python-3.12:latest
+
+# Make sure the OpenSSL CLI variant we rely on is present.
+USER 0
+RUN microdnf install -y openssl && microdnf clean all
+USER 1001
+
+COPY prober/prober.py /opt/prober/prober.py
+
+EXPOSE 8080
+
+CMD ["python3", "/opt/prober/prober.py"]

@@ -128,6 +128,45 @@ export interface NodeCryptoPolicy {
 }
 
 // ---------------------------------------------------------------------------
+// Live TLS probe (tls-prober sidecar)
+// ---------------------------------------------------------------------------
+
+/** Verdict of a live TLS handshake probe against one endpoint. */
+export type TlsProbeVerdict =
+  | 'pq-ready' // TLS 1.3 + ML-KEM hybrid group negotiated
+  | 'modern-tls13' // TLS 1.2 rejected, TLS 1.3 accepted, no ML-KEM
+  | 'legacy-tls12' // still accepts TLS 1.2 (component ships its own stack)
+  | 'tls12-only' // accepts TLS 1.2 but not 1.3 (severely outdated)
+  | 'not-tls' // endpoint answered but is not speaking TLS
+  | 'unreachable'; // no answer / refused / timeout
+
+/** One probed endpoint. */
+export interface TlsProbeTarget {
+  id: string;
+  kind: string;
+  namespace: string;
+  name: string;
+  host: string;
+  port: number;
+  verdict: TlsProbeVerdict;
+  tls12Accepted: boolean;
+  tls13Accepted: boolean;
+  negotiatedGroup?: string | null;
+  error?: string;
+}
+
+/** Sidecar scan state (GET /probe/results). */
+export interface TlsProbeStatus {
+  status: 'idle' | 'running' | 'complete';
+  started?: number;
+  finished?: number;
+  error?: string | null;
+  targetCount: number;
+  openssl: string;
+  results: TlsProbeTarget[];
+}
+
+// ---------------------------------------------------------------------------
 // Aggregate dashboard state
 // ---------------------------------------------------------------------------
 

@@ -114,9 +114,33 @@ their signature algorithm OIDs checked against FIPS 204.
 └─────────────────────────────────────────────────────┘
 ```
 
-The plugin runs **entirely in the browser**. It uses the Console's built-in
-`consoleFetch` / `useK8sWatchResource` hooks to query the cluster API through
-the console's authenticated proxy. No backend component is needed.
+The plugin's **configuration and certificate views run entirely in the
+browser** — they use the console's built-in `consoleFetch` /
+`useK8sWatchResource` hooks to query the cluster API through the console's
+authenticated proxy.
+
+One capability deliberately lives server-side: the **TLS liveness prober**
+sidecar. Some OpenShift components and layered operators ship their *own*
+TLS stacks (static Go binaries, bundled HAProxy, custom runtimes) whose
+negotiation behavior cannot be read from any API object — a TLS-1.2-only
+operand with no configuration knob is indistinguishable from a modern one
+by inspection, and browsers cannot perform raw TLS handshakes. The prober
+therefore runs in-cluster, enumerates TLS-bearing Services and Routes from
+the API, and answers with real handshake results:
+
+```
+browser plugin ── console proxy ── plugin nginx :9443
+                                      └─ /probe/ → tls-prober sidecar :8080
+                                                      ├─ lists Services + Routes (its own SA)
+                                                      └─ openssl s_client probes
+                                                           (TLS 1.2 / TLS 1.3 / X25519MLKEM768)
+```
+
+Target selection is derived exclusively from the Kubernetes API — the
+prober never accepts hostnames from requests, so it cannot be used as an
+SSRF relay. Scans are GET-triggered, throttled (10 concurrent probes,
+150-target cap), and cached; scans are readable/triggerable only by
+signed-in console users (the console session guards the proxy path).
 
 ---
 
@@ -199,6 +223,23 @@ cancelled mid-parse; a cancelled run must leave the fingerprint stale so
 the next run re-parses. Recording it up front produced a cold-load bug
 where the inventory stayed empty until the page was revisited (remount).
 
+#### Live TLS Liveness Scan
+
+A table of *actual* handshake results from the prober sidecar, one row per
+TLS-bearing Service port and TLS-terminated Route:
+
+- Verdict label per endpoint: **TLS 1.3 + ML-KEM** (green), **TLS 1.3**
+  (green), **Accepts TLS 1.2** / **TLS 1.2 only** (red — the finding that
+  config-based views cannot surface), Not TLS / Unreachable (grey)
+- Negotiated key-exchange group when PQ (X25519MLKEM768)
+- Summary line with counts + prober OpenSSL version + last-scan timestamp
+- Rescan button; results worst-first. A red banner appears when any
+  endpoint still accepts TLS 1.2.
+
+This is the ground-truth check for "components shipping their own TLS
+code": such endpoints may accept TLS 1.2 even on a TLS 1.3-default
+cluster, and no configuration view can tell you that.
+
 ---
 
 ## Component Breakdown
@@ -261,7 +302,7 @@ src/
 
 `npm run test:detection` compiles the `src/utils` pipeline to plain
 CommonJS (tsconfig.test.json) and runs `scripts/test-cert-detection.cjs`
-— **92 checks** across five areas:
+— **104 checks** across seven areas:
 
 1. **Certificate parsing** — real fixture certificates (including an
    OpenSSL 3.5–generated ML-DSA-65 cert) run through the actual parser:
@@ -282,12 +323,23 @@ CommonJS (tsconfig.test.json) and runs `scripts/test-cert-detection.cjs`
    (TLS 1.3 minimum + ML-KEM everywhere, classical certificates), and
    an OCP 4.19 / RHCOS 9.4 cluster guarding against 4.x behavior
    regressions.
+6. **Secret fingerprint** — the watch-churn dedup contract behind the
+   inventory fix: stable across identity churn/reordering, changes on
+   resourceVersion or membership changes.
+7. **Live-probe summarization** — verdict counting (`legacy` headline),
+   worst-first display ordering.
 
-**Not covered** by this harness (documented honestly): the React hooks'
+`npm run test:probe` runs the **prober sidecar self-test**
+(`prober/prober.py --selftest`) — 16 checks of its pure logic:
+TLS-port selection from Service ports, verdict mapping, `s_client`
+output parsing, and the group-extraction that drives ML-KEM detection.
+
+**Not covered** by these harnesses (documented honestly): the React hooks'
 `useK8sWatchResource` wiring and PatternFly rendering — those need a
-browser against a live console (future E2E work), as does live TLS
-probing; the integration scenarios encode the outcomes that were
-verified live against the validation cluster instead.
+browser against a live console (future E2E work); the prober's
+*live-network* behavior (API enumeration, real handshakes) is likewise
+only verifiable in-cluster — its parsing/verdict logic is what the
+self-test pins.
 
 Fixtures are throwaway certs with no real material; only public
 certificates (never private keys) are committed under `tests/fixtures/`.
@@ -398,6 +450,16 @@ underlying resources, the aggregated view is a valuable reconnaissance
 target. **Restrict dashboard access to `cluster-admin` or dedicated
 `security-auditor` roles.** The plugin degrades gracefully when the user
 lacks permissions — components simply show as "Unknown."
+
+### Prober service account
+
+Unlike the browser views, the TLS liveness prober authenticates as its own
+ServiceAccount (`crypto-dashboard-prober`, `deploy/rbac.yaml`), with a
+read-only ClusterRole: `get`/`list` on `services` (cluster-scoped, to find
+TLS ports) and `routes` (route hosts + termination). No secrets, no pods,
+no writes. Scope note: cluster-wide Service *names* are visible to the SA —
+acceptable for a read-only enumerator; tighten to per-namespace roles only
+if your threat model disagrees.
 
 ---
 

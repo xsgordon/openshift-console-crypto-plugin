@@ -1,0 +1,411 @@
+#!/usr/bin/env python3
+"""
+TLS liveness prober for the crypto-dashboard plugin.
+
+An intentionally small, stdlib-only sidecar that enumerates TLS-bearing
+targets from the Kubernetes API (Services with TLS-ish ports, TLS-terminated
+Routes) and probes them with real OpenSSL handshakes:
+
+  - TLS 1.2 acceptance  (the "config can't tell you this" test: a component
+    with its own TLS stack may still accept 1.2 even on a TLS 1.3 cluster)
+  - TLS 1.3 acceptance
+  - X25519MLKEM768 (ML-KEM hybrid) group negotiation, when the container's
+    OpenSSL is >= 3.5
+
+Targets are ONLY ever derived from the Kubernetes API — never from request
+parameters — so the prober cannot be used as an SSRF relay. Scan results are
+cached; clients poll GET /results.
+
+Endpoints (behind the plugin's nginx at /probe/):
+  GET /healthz        liveness
+  GET /results        current scan status + results (JSON)
+  GET /results?refresh=1  start a fresh scan if none is running
+
+Self-test (no network):  python3 prober.py --selftest
+"""
+
+import http.server
+import json
+import os
+import ssl
+import subprocess
+import sys
+import threading
+import time
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor
+
+# ---------------------------------------------------------------------------
+# Tunables
+# ---------------------------------------------------------------------------
+
+PROBE_TIMEOUT_S = 5
+MAX_TARGETS = 150
+SCAN_CONCURRENCY = 10
+TLS_PORTS = {443, 4433, 6443, 8443, 9443}
+PORT_NAME_HINTS = ("https", "tls", "webhook")
+ML_KEM_GROUP = "X25519MLKEM768"
+
+# ---------------------------------------------------------------------------
+# Pure helpers (unit-tested via --selftest)
+# ---------------------------------------------------------------------------
+
+
+def tls_ports_for_service(ports):
+    """Return ports of a Service that plausibly speak TLS."""
+    selected = []
+    for p in ports or []:
+        port = p.get("port")
+        name = (p.get("name") or "").lower()
+        if port in TLS_PORTS or any(h in name for h in PORT_NAME_HINTS):
+            selected.append(port)
+    return sorted(set(selected))
+
+
+def probe_verdict(tls12_accepted, tls13_accepted, pq_group, error=None):
+    """Map probe booleans to a display verdict (pure)."""
+    if tls12_accepted and tls13_accepted:
+        return "legacy-tls12"
+    if tls12_accepted and not tls13_accepted:
+        # Bizarre but seen in the wild: accepts 1.2 only.
+        return "tls12-only"
+    if pq_group:
+        return "pq-ready"
+    if tls13_accepted:
+        return "modern-tls13"
+    if error and ("wrong version number" in error or "unexpected message" in error):
+        return "not-tls"
+    return "unreachable"
+
+
+def parse_negotiated_group(output):
+    """Extract the negotiated TLS 1.3 group name from s_client output (pure)."""
+    if not output:
+        return None
+    for line in output.splitlines():
+        line = line.strip()
+        if line.startswith("Negotiated TLS1.3 group:"):
+            return line.split(":", 1)[1].strip()
+    return None
+
+
+def s_client_accepted(output):
+    """Did the s_client -brief handshake complete? (pure)"""
+    if not output:
+        return False
+    return b"Cipher is (NONE)" not in output and (
+        b"CONNECTION ESTABLISHED" in output
+        and b"tlsv1 alert protocol version" not in output
+    ) or (b"Cipher is" in output and b"(NONE)" not in output)
+
+
+# ---------------------------------------------------------------------------
+# Kubernetes API access (in-cluster ServiceAccount)
+# ---------------------------------------------------------------------------
+
+SA_DIR = "/var/run/secrets/kubernetes.io/serviceaccount"
+
+
+def k8s_get(path):
+    """GET a cluster API path with the pod's ServiceAccount credentials."""
+    host = os.environ.get("KUBERNETES_SERVICE_HOST", "kubernetes.default.svc")
+    port = os.environ.get("KUBERNETES_SERVICE_PORT", "443")
+    token = open(os.path.join(SA_DIR, "token")).read().strip()
+    ca = os.path.join(SA_DIR, "ca.crt")
+
+    ctx = ssl.create_default_context(cafile=ca)
+    req = urllib.request.Request(
+        f"https://{host}:{port}{path}",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    with urllib.request.urlopen(req, context=ctx, timeout=10) as resp:
+        return json.loads(resp.read().decode())
+
+
+def build_targets():
+    """Enumerate probe targets: TLS ports of Services + TLS-terminated Routes.
+
+    Targets are in-cluster DNS names (name.ns.svc:port) and route hosts
+    (*.apps domain, resolved through the router). Never accepts external
+    input.
+    """
+    targets = []
+
+    services = k8s_get("/api/v1/services")
+    for svc in services.get("items", []):
+        ns = svc["metadata"].get("namespace", "")
+        name = svc["metadata"].get("name", "")
+        if not name:
+            continue
+        dns = f"{name}.{ns}.svc"
+        for port in tls_ports_for_service(svc.get("spec", {}).get("ports", [])):
+            targets.append(
+                {
+                    "id": f"service/{ns}/{name}:{port}",
+                    "kind": "Service",
+                    "namespace": ns,
+                    "name": name,
+                    "host": dns,
+                    "sni": dns,
+                    "port": port,
+                }
+            )
+
+    try:
+        routes = k8s_get("/apis/route.openshift.io/v1/routes")
+    except Exception:
+        routes = {"items": []}
+    for route in routes.get("items", []):
+        ns = route["metadata"].get("namespace", "")
+        name = route["metadata"].get("name", "")
+        host = (route.get("spec") or {}).get("host")
+        has_tls = bool((route.get("spec") or {}).get("tls"))
+        if host and has_tls:
+            targets.append(
+                {
+                    "id": f"route/{ns}/{name}",
+                    "kind": "Route",
+                    "namespace": ns,
+                    "name": name,
+                    "host": host,
+                    "sni": host,
+                    "port": 443,
+                }
+            )
+
+    # Stable order, hard cap so a huge cluster cannot stall the pod.
+    targets.sort(key=lambda t: t["id"])
+    return targets[:MAX_TARGETS]
+
+
+# ---------------------------------------------------------------------------
+# OpenSSL probing
+# ---------------------------------------------------------------------------
+
+_OPENSSL_HAS_ML_KEM = None
+
+
+def openssl_has_ml_kem():
+    """Check (once) whether the container's OpenSSL knows the ML-KEM group."""
+    global _OPENSSL_HAS_ML_KEM
+    if _OPENSSL_HAS_ML_KEM is None:
+        out = _run_s_client("127.0.0.1", 1, "127.0.0.1", ["-groups", ML_KEM_GROUP], brief=False)
+        _OPENSSL_HAS_ML_KEM = "unknown group" not in (out.decode(errors="replace") if out else "")
+    return _OPENSSL_HAS_ML_KEM
+
+
+def _run_s_client(host, port, sni, extra, brief=True, is_ip=False):
+    cmd = ["openssl", "s_client", "-connect", f"{host}:{port}"]
+    if sni and not is_ip:
+        cmd += ["-servername", sni]
+    if brief:
+        cmd += ["-brief"]
+    cmd += extra
+    try:
+        proc = subprocess.run(
+            cmd,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            timeout=PROBE_TIMEOUT_S,
+        )
+        return proc.stdout + proc.stderr
+    except (subprocess.TimeoutExpired, OSError):
+        return None
+
+
+def probe_target(target):
+    """Probe one target for TLS 1.2 / 1.3 / ML-KEM group acceptance."""
+    result = dict(target)  # keep id/kind/ns/name/host/port
+    host, port, sni = target["host"], target["port"], target["sni"]
+
+    out12 = _run_s_client(host, port, sni, ["-tls1_2"])
+    out13 = _run_s_client(host, port, sni, ["-tls1_3"])
+
+    err = (out12 or b"").decode(errors="replace")
+    last_error = None
+    if b"error" in (out12 or b""):
+        # keep the last error line for verdict context
+        err_lines = [l for l in err.splitlines() if "error" in l.lower()]
+        last_error = err_lines[-1] if err_lines else err.strip()[:200]
+
+    t12 = s_client_accepted(out12)
+    t13 = s_client_accepted(out13)
+
+    pq_group = None
+    if t13 and openssl_has_ml_kem():
+        outg = _run_s_client(host, port, sni, ["-groups", ML_KEM_GROUP], brief=False)
+        pq_group = parse_negotiated_group((outg or b"").decode(errors="replace"))
+
+    result["verdict"] = probe_verdict(t12, t13, pq_group is not None, last_error)
+    result["tls12Accepted"] = t12
+    result["tls13Accepted"] = t13
+    result["negotiatedGroup"] = pq_group
+    if last_error:
+        result["error"] = last_error[:200]
+    return result
+
+
+# ---------------------------------------------------------------------------
+# Scan orchestration
+# ---------------------------------------------------------------------------
+
+
+class ScanState:
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.running = False
+        self.targets = []
+        self.results = []
+        self.error = None
+        self.started = None
+        self.finished = None
+        self.openssl = os.popen("openssl version").read().strip() or "openssl"
+
+
+STATE = ScanState()
+
+
+def run_scan():
+    with STATE.lock:
+        if STATE.running:
+            return
+        STATE.running = True
+        STATE.error = None
+        STATE.results = []
+        STATE.started = time.time()
+        STATE.finished = None
+
+    try:
+        targets = build_targets()
+        with STATE.lock:
+            STATE.targets = targets
+        with ThreadPoolExecutor(max_workers=SCAN_CONCURRENCY) as pool:
+            results = list(pool.map(probe_target, targets))
+        with STATE.lock:
+            STATE.results = results
+            STATE.finished = time.time()
+    except Exception as exc:  # noqa: BLE001 — report any scan failure to clients
+        with STATE.lock:
+            STATE.error = str(exc)
+            STATE.finished = time.time()
+    finally:
+        with STATE.lock:
+            STATE.running = False
+
+
+def results_payload():
+    with STATE.lock:
+        return {
+            "status": "running" if STATE.running else ("complete" if STATE.finished else "idle"),
+            "started": STATE.started,
+            "finished": STATE.finished,
+            "error": STATE.error,
+            "targetCount": len(STATE.targets),
+            "openssl": STATE.openssl,
+            "results": STATE.results,
+        }
+
+
+# ---------------------------------------------------------------------------
+# HTTP service (behind the plugin nginx at /probe/)
+# ---------------------------------------------------------------------------
+
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    def _json(self, code, payload):
+        body = json.dumps(payload).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):  # noqa: N802 — stdlib naming
+        path = self.path.split("?")[0]
+        query = self.path.split("?")[1] if "?" in self.path else ""
+        if path == "/healthz":
+            self._json(200, {"ok": True})
+        elif path == "/results":
+            if "refresh=1" in query:
+                threading.Thread(target=run_scan, daemon=True).start()
+                time.sleep(0.2)  # let the scan flip the status flag
+            self._json(200, results_payload())
+        else:
+            self._json(404, {"error": "not found"})
+
+    def log_message(self, fmt, *args):  # keep sidecar logs compact
+        sys.stderr.write("[prober] " + (fmt % args) + "\n")
+
+
+def serve():
+    server = http.server.ThreadingHTTPServer(("0.0.0.0", 8080), Handler)
+    server.serve_forever()
+
+
+# ---------------------------------------------------------------------------
+# Self-test (pure logic only; no network, no cluster)
+# ---------------------------------------------------------------------------
+
+
+def selftest():
+    failures = 0
+
+    def check(label, actual, expected):
+        nonlocal failures
+        ok = actual == expected
+        if not ok:
+            failures += 1
+        print(f"  {'PASS' if ok else 'FAIL'}  {label}"
+              + ("" if ok else f"\n         expected {expected!r}\n         actual   {actual!r}"))
+
+    print("=== tls port selection ===")
+    check(
+        "well-known TLS port 8443 selected",
+        tls_ports_for_service([{"name": "https", "port": 8443}]),
+        [8443],
+    )
+    check(
+        "port named 'webhook' selected",
+        tls_ports_for_service([{"name": "webhook", "port": 9377}]),
+        [9377],
+    )
+
+    check(
+        "plain http port skipped",
+        tls_ports_for_service([{"name": "http", "port": 80}, {"name": "metrics", "port": 9090}]),
+        [],
+    )
+    check("empty ports -> []", tls_ports_for_service(None), [])
+
+    print("=== verdict mapping ===")
+    check("both accepted -> legacy-tls12", probe_verdict(True, True, None), "legacy-tls12")
+    check("1.2 only -> tls12-only", probe_verdict(True, False, None), "tls12-only")
+    check("1.3 only -> modern", probe_verdict(False, True, None), "modern-tls13")
+    check("1.3 + ML-KEM -> pq-ready", probe_verdict(False, True, True), "pq-ready")
+    check("plaintext -> not-tls",
+          probe_verdict(False, False, None, "error:wrong version number"), "not-tls")
+    check("no answer -> unreachable", probe_verdict(False, False, None), "unreachable")
+
+    print("=== s_client output parsing ===")
+    check("group parsed", parse_negotiated_group("Negotiated TLS1.3 group: X25519MLKEM768\n"),
+          "X25519MLKEM768")
+    check("no group line -> None", parse_negotiated_group("New, TLSv1.3, Cipher is TLS_AES_128_GCM_SHA256"), None)
+    check("established -> accepted", s_client_accepted(b"CONNECTION ESTABLISHED\nProtocol version: TLSv1.3\n"), True)
+    check("protocol-version alert -> rejected",
+          s_client_accepted(b"CONNECTION ESTABLISHED\ntlsv1 alert protocol version:  SSL alert number 70\nNew, (NONE), Cipher is (NONE)"),
+          False)
+    check("none cipher -> rejected", s_client_accepted(b"New, (NONE), Cipher is (NONE)"), False)
+    check("no output -> rejected", s_client_accepted(None), False)
+
+    print("")
+    if failures:
+        print(f"{failures} self-test check(s) FAILED")
+        sys.exit(1)
+    print("All prober self-test checks passed.")
+
+
+if __name__ == "__main__":
+    if "--selftest" in sys.argv:
+        selftest()
+    else:
+        serve()

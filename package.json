@@ -1,6 +1,6 @@
 {
   "name": "openshift-console-crypto-plugin",
-  "version": "0.1.5",
+  "version": "0.2.0",
   "private": true,
   "description": "OpenShift Console dynamic plugin — cluster cryptographic posture dashboard (TLS versions, ML-KEM, ML-DSA)",
   "license": "Apache-2.0",
@@ -11,6 +11,7 @@
     "build:dev": "npm run clean && webpack",
     "typecheck": "tsc --noEmit",
     "test:detection": "npx tsc -p tsconfig.test.json && echo '{\"type\": \"commonjs\"}' > .test-build/package.json && node scripts/test-cert-detection.cjs",
+    "test:probe": "python3 prober/prober.py --selftest",
     "lint": "eslint src/ --ext .ts,.tsx",
     "lint:fix": "eslint src/ --ext .ts,.tsx --fix"
   },
@@ -40,7 +41,7 @@
   },
   "consolePlugin": {
     "name": "crypto-dashboard",
-    "version": "0.1.5",
+    "version": "0.2.0",
     "displayName": "Cryptography",
     "description": "Cluster cryptographic posture dashboard — TLS versions, ML-KEM readiness, ML-DSA readiness.",
     "exposedModules": {
