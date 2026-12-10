@@ -113,6 +113,9 @@ metadata:
 data:
   nginx.conf: |
     error_log /dev/stderr;
+    # /run is a fresh root-owned tmpfs on OpenShift; a non-root master cannot
+    # create the compiled-default /run/nginx.pid there.
+    pid /tmp/nginx.pid;
     events {}
     http {
       access_log /dev/stdout;
