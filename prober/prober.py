@@ -76,7 +76,17 @@ def probe_verdict(tls12_accepted, tls13_accepted, pq_group, error=None):
         return "pq-ready"
     if tls13_accepted:
         return "modern-tls13"
-    if error and ("wrong version number" in error or "unexpected message" in error):
+    if error and (
+        "wrong version number" in error
+        or "unexpected message" in error
+        or "record layer failure" in error
+    ):
+        # "wrong version number" / "record layer failure" are the two
+        # build-dependent signatures of the same condition observed in the
+        # wild: the endpoint replied with non-TLS bytes. Which one appears
+        # depends on the OpenSSL build's record-header validation path
+        # (tlsany_meth.c on one build, rec_layer_s3.c on the CI runner's).
+        # Pinned by selftest cases for both strings.
         return "not-tls"
     return "unreachable"
 
@@ -502,6 +512,11 @@ def selftest():
     check("1.3 + ML-KEM -> pq-ready", probe_verdict(False, True, True), "pq-ready")
     check("plaintext -> not-tls",
           probe_verdict(False, False, None, "error:wrong version number"), "not-tls")
+    check("plaintext (record-layer failure signature) -> not-tls",
+          probe_verdict(
+              False, False, None,
+              "error:0A000139:SSL routines::record layer failure:../ssl/record/rec_layer_s3.c:698:"),
+          "not-tls")
     check("no answer -> unreachable", probe_verdict(False, False, None), "unreachable")
 
     print("=== s_client output parsing ===")
