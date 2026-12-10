@@ -32,8 +32,7 @@ jobs:
       - name: Production build
         run: npm run build
 
-      # All suites: 107 pure-pipeline checks, 21 React hook/component checks,
-      # 17 manifest/config security checks, 41 prober checks (selftest +
-      # state machine). Counts drift by design — the docs defer to this run.
+      # All suites: detection, hooks/components, manifest security gate,
+      # and prober (selftest + state machine). Live totals print here.
       - name: Test (all suites)
         run: npm test

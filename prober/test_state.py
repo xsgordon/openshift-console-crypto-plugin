@@ -39,13 +39,17 @@ _spec.loader.exec_module(prober)
 REAL_RUN_SCAN = prober.run_scan
 
 failures = 0
+passed = 0
 
 
 def check(label, actual, expected=True):
     global failures
+    global passed
     ok = actual == expected
     if not ok:
         failures += 1
+    else:
+        passed += 1
     print(
         f"  {'PASS' if ok else 'FAIL'}  {label}"
         + ("" if ok else f"\n         expected: {expected!r}\n         actual:   {actual!r}")
@@ -232,7 +236,7 @@ def main():
     if failures:
         print(f"{failures} state test check(s) FAILED")
         sys.exit(1)
-    print("All prober state-machine checks passed.")
+    print(f"All prober state-machine checks passed ({passed} checks).")
 
 
 if __name__ == "__main__":

@@ -29,10 +29,12 @@ const { parseCertificateBundle } = require('../.test-build/utils/certParser.js')
 const FIXTURES_DIR = path.join(__dirname, '..', 'tests', 'fixtures');
 
 let failures = 0;
+let passed = 0;
 
 function check(label, actual, expected) {
   const pass = JSON.stringify(actual) === JSON.stringify(expected);
   if (!pass) failures++;
+  else passed++;
   console.log(
     `  ${pass ? 'PASS' : 'FAIL'}  ${label}` +
       (pass ? '' : `\n         expected: ${JSON.stringify(expected)}\n         actual:   ${JSON.stringify(actual)}`),
@@ -454,8 +456,8 @@ async function loadFixture(name) {
 
   console.log('');
   if (failures > 0) {
-    console.error(`${failures} check(s) FAILED`);
+    console.error(`${failures} detection check(s) FAILED`);
     process.exit(1);
   }
-  console.log('All detection checks passed.');
+  console.log(`All detection checks passed (${passed} checks).`);
 })();

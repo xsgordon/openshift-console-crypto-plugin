@@ -25,9 +25,11 @@ const yaml = require('js-yaml');
 const ROOT = path.join(__dirname, '..');
 
 let failures = 0;
+let passed = 0;
 
 function check(label, ok, detail) {
   if (!ok) failures++;
+  else passed++;
   console.log(
     `  ${ok ? 'PASS' : 'FAIL'}  ${label}` + (ok || !detail ? '' : `\n         ${detail}`),
   );
@@ -168,4 +170,4 @@ if (failures) {
   console.error(`${failures} manifest/config check(s) FAILED`);
   process.exit(1);
 }
-console.log('All manifest and configuration checks passed.');
+console.log(`All manifest and configuration checks passed (${passed} checks).`);

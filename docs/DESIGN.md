@@ -300,11 +300,15 @@ src/
 
 ## Testing
 
-`npm test` runs every suite; each is also invocable on its own.
+`npm test` runs every suite; each is also invocable on its own. Check
+counts are deliberately NOT duplicated here — every run prints live
+per-suite totals, and hand-maintained numbers in docs drifted three
+times before we stopped writing them down. What this section pins is
+WHAT each suite covers:
 
 `npm run test:detection` compiles the `src/utils` pipeline to plain
 CommonJS (tsconfig.test.json) and runs `scripts/test-cert-detection.cjs`
-— **107 checks** across seven areas:
+across seven areas:
 
 1. **Certificate parsing** — real fixture certificates (including an
    OpenSSL 3.5–generated ML-DSA-65 cert) run through the actual parser:
@@ -342,7 +346,7 @@ lifecycle including the cancel-then-skip-mid-churn race, and the
 tests assert human-visible outputs — badges, banners, counts, notes —
 and a full-page smoke test guards page assembly. The watches and
 parser are mocked with controllable data, so the interleavings are
-deterministic. **21 checks.**
+deterministic.
 
 `npm run test:manifests` runs **manifest and configuration
 consistency checks**: the nginx config exists in three copies (baked
@@ -353,12 +357,16 @@ properties (it caught real drift on its first run). The same script is
 a **security-posture gate**: the prober ClusterRole must remain exactly
 `services`+`routes` get/list, pod/container securityContext blocks and
 pinned quay image references are required — widening any of it fails
-CI. **17 checks.**
+CI.
 
-`npm run test:probe` runs the **prober sidecar self-test**
-(`prober/prober.py --selftest`) — 16 checks of its pure logic:
-TLS-port selection from Service ports, verdict mapping, `s_client`
-output parsing, and the group-extraction that drives ML-KEM detection.
+`npm run test:probe` runs the **prober sidecar tests**: the pure
+`--selftest` (TLS-port selection from Service ports, verdict mapping,
+`s_client` output parsing, and the group-extraction that drives ML-KEM
+detection) plus state-machine tests that drive the REAL HTTP handler
+on an in-process ephemeral server with faked collaborators —
+self-start, rescan cooldown, rerun chaining, error classification, and
+the JSON payload contract pinned to the TypeScript `TlsProbeStatus`
+interface (cross-language drift guard).
 
 **Not covered** by these harnesses (documented honestly): the real
 `useK8sWatchResource` wiring against a live cluster API, PatternFly
