@@ -75,8 +75,17 @@ echo "== deployment state =="
 READY="$(jsonpath "deployment/${DEPLOY}" -n "$NS" -o jsonpath='{.status.readyReplicas}')"
 check "deployment has a ready replica" "$([[ "${READY:-0}" -ge 1 ]] && echo 0 || echo 1)" "readyReplicas=${READY:-<unset>}"
 
-POD="$(oc get pods -n "$NS" -l app="$DEPLOY" -o jsonpath='{.items[0].metadata.name}' 2>/dev/null)"
-check "plugin pod found" "$([[ -n "$POD" ]] && echo 0 || echo 1)"
+# Pick the newest pod WITHOUT a deletionTimestamp: early in a rollout both
+# the terminating old pod and the new one match the label, and items[0]
+# order is creation order — the OLD one. Probing it races termination.
+POD="$(oc get pods -n "$NS" -l app="$DEPLOY" -o json 2>/dev/null | node -e "
+let d='';process.stdin.on('data',c=>d+=c);process.stdin.on('end',()=>{
+  const items=(JSON.parse(d).items||[])
+    .filter(p=>!p.metadata.deletionTimestamp && p.status.phase==='Running')
+    .sort((a,b)=>String(a.metadata.creationTimestamp).localeCompare(String(b.metadata.creationTimestamp)));
+  console.log(items.length?items[items.length-1].metadata.name:'');
+})")"
+check "plugin pod found (newest running)" "$([[ -n "$POD" ]] && echo 0 || echo 1)"
 
 if [[ -n "$POD" ]]; then
   C0="$(oc get "pod/${POD}" -n "$NS" -o jsonpath='{.spec.containers[0].image}')"
@@ -150,15 +159,39 @@ check "nginx negotiates the ML-KEM hybrid when forced" \
 # --- loopback enforcement (from a second pod) -----------------------------
 echo "== prober listener containment =="
 POD_IP="$(oc get "pod/${POD}" -n "$NS" -o jsonpath='{.status.podIP}')"
-NETCHECK="$(timeout 180 "$OC" run -n "$NS" "smoke-netcheck-$$" --rm -i --restart=Never \
-  --image="$C1" --command -- python3 -c "
-import urllib.request
+# The helper pod must satisfy restricted:latest PodSecurity standards ---
+# our own deployment does since the security review; the probe helper
+# should hold itself to the same bar. NOTE: --overrides REPLACEs the
+# container spec wholesale (no deep merge) — the image AND the command
+# must both be restated inside, or the pod silently runs the image's
+# default CMD (the prober itself, which never exits).
+NETCHECK_OVERRIDES="$(node -e '
+const script = `import urllib.request
 try:
-    r = urllib.request.urlopen('http://${POD_IP}:8080/results', timeout=5)
-    print('REACHABLE-BAD ' + str(r.status))
+    r = urllib.request.urlopen("http://` + process.argv[2] + `:8080/results", timeout=5)
+    print("REACHABLE-BAD " + str(r.status))
 except Exception as e:
-    print('REFUSED-GOOD ' + type(e).__name__)
-" 2>&1 | grep -oE 'REFUSED-GOOD [A-Za-z]+' | head -1)"
+    print("REFUSED-GOOD " + type(e).__name__)`;
+const overrides = {
+  spec: {
+    containers: [{
+      name: "smoke-netcheck",
+      image: process.argv[1],
+      imagePullPolicy: "IfNotPresent",
+      command: ["python3", "-c", script],
+      securityContext: {
+        allowPrivilegeEscalation: false,
+        capabilities: { drop: ["ALL"] },
+        runAsNonRoot: true,
+        seccompProfile: { type: "RuntimeDefault" },
+      },
+    }],
+  },
+};
+console.log(JSON.stringify(overrides));
+' "$C1" "$POD_IP")"
+NETCHECK="$(timeout 180 "$OC" run -n "$NS" "smoke-netcheck-$$" --rm -i --restart=Never \
+  --image="$C1" --overrides="$NETCHECK_OVERRIDES" 2>&1 | grep -oE 'REFUSED-GOOD [A-Za-z]+' | head -1)"
 check "pod-network access to prober :8080 is refused" \
   "$([[ "$NETCHECK" == *"REFUSED-GOOD"* ]] && echo 0 || echo 1)" "${NETCHECK:-<no result>}"
 
