@@ -1,7 +1,10 @@
 # Stage 1: Build the plugin
-# Pinned date-stamped tags (review: floating :latest base tags cause
-# supplier drift between rebuilds of the same version).
-FROM registry.access.redhat.com/ubi9/nodejs-20:1-1758500456 AS build
+# Digest-pinned bases (review finding L1): floating tags caused supplier
+# drift; date tags sorted alphanumerically in the registry API led to a
+# stale pick on the first attempt (an OpenSSL without ML-KEM crashed
+# nginx at startup). Digests are immutable and resolve to exactly what
+# :latest pointed at when this pin was made (2026-12-09).
+FROM registry.access.redhat.com/ubi9/nodejs-20@sha256:74cc7b1d13592b1e425074f434b90e470ab209da85fd1fdb8e6e9e4cabaec51a AS build
 
 USER 0
 
@@ -16,7 +19,7 @@ COPY src/ src/
 RUN npm run build
 
 # Stage 2: Serve with nginx
-FROM registry.access.redhat.com/ubi9/nginx-124:1-1756913337
+FROM registry.access.redhat.com/ubi9/nginx-124@sha256:b14b654f91fbb9343805419f8c22c5840ddc6e7956c1fbd92a02b42831da8aae
 
 COPY --from=build /opt/app-root/src/dist /usr/share/nginx/html
 
