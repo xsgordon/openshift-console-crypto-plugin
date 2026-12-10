@@ -115,13 +115,27 @@ npm run test:manifests   # nginx three-copy identity + a security posture
                          # services+routes get/list, securityContext blocks
                          # and pinned image refs required
 npm run test:probe       # the prober's pure logic (port selection, verdict
-                         # mapping, s_client parsing) plus state-machine
-                         # tests over a real in-process HTTP server —
-                         # self-start, rescan cooldown, rerun chaining, error
-                         # classification, and the JSON payload contract
-                         # shared with the TypeScript TlsProbeStatus
-                         # interface
+                         # mapping, s_client parsing), state-machine tests
+                         # over a real in-process HTTP server — self-start,
+                         # rescan cooldown, rerun chaining, error
+                         # classification, the JSON payload contract shared
+                         # with the TypeScript TlsProbeStatus interface —
+                         # plus integration tests driving REAL openssl
+                         # handshakes against in-process TLS servers
+                         # (legacy-1.2, modern-1.3, plaintext, closed-port,
+                         # and ML-KEM group negotiation where the local
+                         # OpenSSL supports it)
 ```
+
+**Cluster smoke test** (NOT part of `npm test` or CI — needs a live
+cluster and an authenticated `oc`): `npm run smoke:cluster` scripts the
+full release-verification ritual — deployment health, image/manifest
+version consistency, prober health and server-authoritative scan
+triggering, the plugin's OWN PQ posture (dogfood: pq-ready +
+X25519MLKEM768), TLS 1.2 rejection, and loopback-only enforcement of
+the prober listener verified from a second pod. `--apply` applies the
+manifests and waits for rollout first; the expected version defaults
+to `consolePlugin.version` in package.json.
 
 CI (GitHub Actions) runs lint, typecheck, the production build, and all
 suites on every push and pull request.

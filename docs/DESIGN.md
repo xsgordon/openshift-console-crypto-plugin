@@ -368,13 +368,20 @@ self-start, rescan cooldown, rerun chaining, error classification, and
 the JSON payload contract pinned to the TypeScript `TlsProbeStatus`
 interface (cross-language drift guard).
 
+**`npm run smoke:cluster`** is the live-cluster release ritual,
+scripted (NOT part of `npm test` or CI — it needs a real cluster and an
+authenticated `oc`): deployment health, image-tag and served-manifest
+version consistency against the release, prober health, the
+server-authoritative scan trigger, the plugin's OWN pq-ready +
+X25519MLKEM768 posture (dogfooding the very checks the dashboard
+sells), TLS 1.2 rejection, and loopback-only enforcement of the prober
+listener proven from a second pod.
+
 **Not covered** by these harnesses (documented honestly): the real
 `useK8sWatchResource` wiring against a live cluster API, PatternFly
-rendering, and E2E behavior — the hook tests mock the SDK watches, so
-they pin orchestration logic, not connectivity; the prober's
-*live-network* behavior (API enumeration, real handshakes) is likewise
-only verifiable in-cluster — its parsing/verdict logic is what the
-self-test pins.
+rendering, and browser E2E behavior — the hook tests mock the SDK
+watches, so they pin orchestration logic, not connectivity (the smoke
+script covers the deployed reality end to end instead).
 
 Fixtures are throwaway certs with no real material; only public
 certificates (never private keys) are committed under `tests/fixtures/`.
