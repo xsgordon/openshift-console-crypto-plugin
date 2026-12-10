@@ -26,6 +26,9 @@ artifacts/
 .env
 .env.local
 
+# Claude Code local settings (personal permissions etc.)
+.claude/settings.local.json
+
 # Python bytecode caches
 __pycache__/
 *.pyc
