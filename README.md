@@ -59,7 +59,9 @@ For design rationale, detection limits, and the validation history, see
   (console-session gated). Probe targets come exclusively from the API —
   request parameters never influence them — so the prober cannot be used as
   an SSRF relay. Scans are bounded (150 targets, 10 concurrent, 5s timeouts,
-  one scan at a time, cached).
+  one scan at a time, cached). Triggering is server-authoritative: the
+  prober starts a scan by itself if none has ever run, so a stuck client
+  cannot leave the view empty; `?refresh=1` requests a forced re-scan.
 
 ```
 console browser ── console proxy ── plugin nginx :9443

@@ -347,6 +347,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if "refresh=1" in query:
                 threading.Thread(target=run_scan, daemon=True).start()
                 time.sleep(0.2)  # let the scan flip the status flag
+            else:
+                # Server-authoritative self-start: if no scan has EVER run
+                # on this instance, kick one off rather than returning an
+                # empty view forever. Triggering must not depend on any
+                # client-side condition (they can wedge); a plain GET from
+                # a browser that never sent ?refresh=1 must still converge
+                # to real results. run_scan() is single-flight.
+                with STATE.lock:
+                    never_scanned = STATE.finished is None and not STATE.running
+                if never_scanned:
+                    threading.Thread(target=run_scan, daemon=True).start()
+                    time.sleep(0.2)
             self._json(200, results_payload())
         else:
             self._json(404, {"error": "not found"})
