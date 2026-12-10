@@ -119,6 +119,14 @@ export const LiveProbeSection: React.FC<LiveProbeSectionProps> = ({
           </Alert>
         )}
 
+        {data?.routesSkipped && !data?.error && (
+          <Alert variant="info" title="Services-only scan" isInline>
+            Routes could not be listed (prober lacks route read permission),
+            so this scan covers cluster Services only. Counts may understate
+            the total.
+          </Alert>
+        )}
+
         {results.length > 0 && (
           <>
             {summary.hasLegacy ? (

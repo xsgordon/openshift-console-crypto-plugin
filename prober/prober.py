@@ -42,6 +42,9 @@ from concurrent.futures import ThreadPoolExecutor
 PROBE_TIMEOUT_S = 5
 MAX_TARGETS = 150
 SCAN_CONCURRENCY = 10
+# Minimum seconds between rescans; refresh=1 inside this window is ignored
+# so a client cannot drive sequential back-to-back scan hammering.
+MIN_RESCAN_COOLDOWN_S = 45
 TLS_PORTS = {443, 4433, 6443, 8443, 9443}
 PORT_NAME_HINTS = ("https", "tls", "webhook")
 ML_KEM_GROUP = "X25519MLKEM768"
@@ -108,13 +111,23 @@ def group_from_output(output):
 
 
 def s_client_accepted(output):
-    """Did the s_client -brief handshake complete? (pure)"""
+    """Did the s_client handshake actually complete? (pure)
+
+    Success evidence, either brief mode ('CONNECTION ESTABLISHED' plus a
+    negotiated 'Ciphersuite:' line) or full mode ('Cipher is <suite>'
+    without the failure marker).
+    """
     if not output:
         return False
-    return b"Cipher is (NONE)" not in output and (
-        b"CONNECTION ESTABLISHED" in output
-        and b"tlsv1 alert protocol version" not in output
-    ) or (b"Cipher is" in output and b"(NONE)" not in output)
+    if b"Cipher is (NONE)" in output:
+        return False  # no handshake at all
+    if b"tlsv1 alert protocol version" in output:
+        return False  # server rejected the offered version
+    if b"Cipher is" in output and b"(NONE)" not in output:
+        return True  # full mode success
+    if b"CONNECTION ESTABLISHED" in output:
+        return True  # brief mode success
+    return False
 
 
 # ---------------------------------------------------------------------------
@@ -146,8 +159,13 @@ def build_targets():
     Targets are in-cluster DNS names (name.ns.svc:port) and route hosts
     (*.apps domain, resolved through the router). Never accepts external
     input.
+
+    Returns (targets, routes_skipped): routes_skipped is True when the
+    routes listing failed (e.g. RBAC denial) so clients can tell a
+    services-only scan from a complete one.
     """
     targets = []
+    routes_skipped = False
 
     services = k8s_get("/api/v1/services")
     for svc in services.get("items", []):
@@ -171,8 +189,10 @@ def build_targets():
 
     try:
         routes = k8s_get("/apis/route.openshift.io/v1/routes")
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 — probe what is readable
         routes = {"items": []}
+        routes_skipped = True
+        sys.stderr.write(f"[prober] route enumeration failed: {type(exc).__name__}: {exc}\n")
     for route in routes.get("items", []):
         ns = route["metadata"].get("namespace", "")
         name = route["metadata"].get("name", "")
@@ -193,7 +213,7 @@ def build_targets():
 
     # Stable order, hard cap so a huge cluster cannot stall the pod.
     targets.sort(key=lambda t: t["id"])
-    return targets[:MAX_TARGETS]
+    return targets[:MAX_TARGETS], routes_skipped
 
 
 # ---------------------------------------------------------------------------
@@ -201,14 +221,20 @@ def build_targets():
 # ---------------------------------------------------------------------------
 
 _OPENSSL_HAS_ML_KEM = None
+_OPENSSL_HAS_ML_KEM_LOCK = threading.Lock()
 
 
 def openssl_has_ml_kem():
-    """Check (once) whether the container's OpenSSL knows the ML-KEM group."""
+    """Check (once, thread-safely) whether the container's OpenSSL knows
+    the ML-KEM group. Probed against a connect-refused target: an OpenSSL
+    that does not know the group name fails with an 'unknown group' error
+    before any network I/O, while one that knows it fails with a
+    connection error instead."""
     global _OPENSSL_HAS_ML_KEM
-    if _OPENSSL_HAS_ML_KEM is None:
-        out = _run_s_client("127.0.0.1", 1, "127.0.0.1", ["-groups", ML_KEM_GROUP], brief=False)
-        _OPENSSL_HAS_ML_KEM = "unknown group" not in (out.decode(errors="replace") if out else "")
+    with _OPENSSL_HAS_ML_KEM_LOCK:
+        if _OPENSSL_HAS_ML_KEM is None:
+            out = _run_s_client("127.0.0.1", 1, "127.0.0.1", ["-groups", ML_KEM_GROUP], brief=False, is_ip=True)
+            _OPENSSL_HAS_ML_KEM = "unknown group" not in (out.decode(errors="replace") if out else "")
     return _OPENSSL_HAS_ML_KEM
 
 
@@ -272,15 +298,35 @@ class ScanState:
     def __init__(self):
         self.lock = threading.Lock()
         self.running = False
+        self.rerun_requested = False
+        self.routes_skipped = False
         self.targets = []
         self.results = []
         self.error = None
         self.started = None
         self.finished = None
-        self.openssl = os.popen("openssl version").read().strip() or "openssl"
+        with os.popen("openssl version") as pop:
+            self.openssl = pop.read().strip() or "openssl"
 
 
 STATE = ScanState()
+
+
+def classify_scan_error(exc):
+    """Map a scan exception to a short, non-leaking error class (pure).
+
+    Raw exception strings can embed API hostnames and paths; the UI gets
+    only the class, the pod logs keep the detail.
+    """
+    import urllib.error
+
+    if isinstance(exc, urllib.error.HTTPError):
+        return f"kubernetes api error (HTTP {exc.code})"
+    if isinstance(exc, urllib.error.URLError):
+        return "kubernetes api unreachable"
+    if isinstance(exc, (TimeoutError, subprocess.TimeoutExpired)):
+        return "scan timed out"
+    return f"scan failed ({type(exc).__name__})"
 
 
 def run_scan():
@@ -293,22 +339,34 @@ def run_scan():
         STATE.started = time.time()
         STATE.finished = None
 
+    rerun = False
     try:
-        targets = build_targets()
+        targets, routes_skipped = build_targets()
         with STATE.lock:
             STATE.targets = targets
+            STATE.routes_skipped = routes_skipped
         with ThreadPoolExecutor(max_workers=SCAN_CONCURRENCY) as pool:
             results = list(pool.map(probe_target, targets))
         with STATE.lock:
             STATE.results = results
             STATE.finished = time.time()
     except Exception as exc:  # noqa: BLE001 — report any scan failure to clients
+        sys.stderr.write(f"[prober] scan failed: {type(exc).__name__}: {exc}\n")
         with STATE.lock:
-            STATE.error = str(exc)
+            STATE.error = classify_scan_error(exc)
             STATE.finished = time.time()
     finally:
+        rerun = False
         with STATE.lock:
             STATE.running = False
+            if STATE.rerun_requested:
+                # A rescan arrived while this scan was running. Chain it so
+                # the client polling on our published 'running' status sees
+                # the re-scan happen instead of silently swallowing it.
+                STATE.rerun_requested = False
+                rerun = True
+        if rerun:
+            threading.Thread(target=run_scan, daemon=True).start()
 
 
 def results_payload():
@@ -319,6 +377,8 @@ def results_payload():
             "finished": STATE.finished,
             "error": STATE.error,
             "targetCount": len(STATE.targets),
+            "routesSkipped": STATE.routes_skipped,
+            "pendingRerun": STATE.rerun_requested,
             "openssl": STATE.openssl,
             "results": STATE.results,
         }
@@ -344,21 +404,41 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path == "/healthz":
             self._json(200, {"ok": True})
         elif path == "/results":
-            if "refresh=1" in query:
+            with STATE.lock:
+                never_scanned = STATE.finished is None and not STATE.running
+                already_running = STATE.running
+                fresh = (
+                    STATE.finished is not None
+                    and time.time() - STATE.finished < MIN_RESCAN_COOLDOWN_S
+                )
+                now_stale = (
+                    STATE.finished is not None
+                    and time.time() - STATE.finished >= MIN_RESCAN_COOLDOWN_S
+                )
+
+                if "refresh=1" in query:
+                    if never_scanned or now_stale:
+                        start = True
+                    elif already_running:
+                        # Acknowledge: chain a re-scan after the current one
+                        # instead of silently dropping the request.
+                        STATE.rerun_requested = True
+                        start = False
+                    else:
+                        # Recent complete scan — ignore spam within cooldown.
+                        start = False
+                else:
+                    # Server-authoritative self-start: if no scan has EVER
+                    # run on this instance, kick one off rather than
+                    # returning an empty view forever. Triggering must not
+                    # depend on any client-side condition (they can wedge);
+                    # a plain GET from a browser that never sent
+                    # ?refresh=1 must still converge to real results.
+                    start = never_scanned
+
+            if start:
                 threading.Thread(target=run_scan, daemon=True).start()
                 time.sleep(0.2)  # let the scan flip the status flag
-            else:
-                # Server-authoritative self-start: if no scan has EVER run
-                # on this instance, kick one off rather than returning an
-                # empty view forever. Triggering must not depend on any
-                # client-side condition (they can wedge); a plain GET from
-                # a browser that never sent ?refresh=1 must still converge
-                # to real results. run_scan() is single-flight.
-                with STATE.lock:
-                    never_scanned = STATE.finished is None and not STATE.running
-                if never_scanned:
-                    threading.Thread(target=run_scan, daemon=True).start()
-                    time.sleep(0.2)
             self._json(200, results_payload())
         else:
             self._json(404, {"error": "not found"})
@@ -368,7 +448,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
 
 def serve():
-    server = http.server.ThreadingHTTPServer(("0.0.0.0", 8080), Handler)
+    # Loopback only: the sidecar must be reachable solely from the plugin's
+    # own nginx (which fronts it behind the console's authenticated proxy).
+    # Binding the pod network would let ANY in-cluster workload trigger
+    # scans and read the endpoint inventory with no authentication.
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 8080), Handler)
     server.serve_forever()
 
 

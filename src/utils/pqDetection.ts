@@ -27,6 +27,14 @@ import {
 /**
  * Check whether any of the given cipher suites or key-exchange groups
  * include an ML-KEM hybrid group.
+ *
+ * Deliberately retained after the v0.2.x reviews even though it cannot
+ * fire on today's OpenShift API (tlsSecurityProfile exposes cipher
+ * *suites* only, and only for Custom profiles — TLS 1.3 named groups
+ * cannot appear there): if a future API exposes group preferences in
+ * this field (cf. OCPSTRAT-3145), this scan becomes the config-side
+ * positive signal again. Primary detection is node-OS inference in
+ * applyMlKemInference().
  */
 export function detectMlKemInCipherConfig(
   ciphers: string[],

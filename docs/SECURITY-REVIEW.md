@@ -157,20 +157,34 @@ an SSRF relay and a scan amplifier.
   Request parameters cannot inject hostnames — the endpoint shape is
   `GET /results[?refresh=1]` only, so the prober cannot be aimed at
   arbitrary hosts or cloud metadata services.
-- **Cluster-internal reachability only.** The sidecar is not exposed via a
-  Service or route — only the plugin's own nginx (sidecar localhost:8080)
-  talks to it, and that path is only reachable through the console's
-  authenticated proxy (`/api/plugins/crypto-dashboard/…`), gated by the
-  browser console session.
-- **Scan amplification bounded.** Max 150 targets per scan, 10 concurrent
-  probes, 5s per-probe timeout; one scan at a time in a background thread;
-  results cached. Refresh spam cannot stack scans.
+- **Loopback-only listener (corrected in v0.2.5).** Round two of review
+  found the sidecar bound `0.0.0.0:8080` — pod-network reachable, so the
+  claim below only held for the *path*, not the *listener*: any in-cluster
+  workload could have reached it directly without a console session. The
+  listener now binds `127.0.0.1` only. The full intended posture: the
+  sidecar is not exposed via a Service or route, only the plugin's own
+  nginx (sidecar localhost:8080) talks to it, and that path is only
+  reachable through the console's authenticated proxy
+  (`/api/plugins/crypto-dashboard/…`), gated by the browser console
+  session.
+- **Scan amplification bounded (strengthened in v0.2.5).** Max 150 targets
+  per scan, 10 concurrent probes, 5s per-probe timeout; one scan at a time
+  in a background thread; results cached. Refresh requests landing while a
+  scan runs are chained (not silently dropped), and a 45s minimum-rescan
+  cooldown bounds *sequential* scan hammering — the original wording only
+  covered concurrent stacking.
 - **Read-only, narrow RBAC.** The prober ServiceAccount may list Services
   and Routes only — no secrets, no pods, no write verbs.
 - **Stdlib-only, non-root.** Python stdlib plus the OpenSSL CLI, no pip
-  dependencies; UBI9 Python image runs as UID 1001.
+  dependencies; images run as UID 1001 with `runAsNonRoot`,
+  `RuntimeDefault` seccomp, no privilege escalation, and all capabilities
+  dropped at the pod level (v0.2.5). Base images use pinned date-stamped
+  tags, not `:latest`.
 - **Output minimization.** Results carry endpoint names/ports/verdicts —
-  no certificate contents, no raw handshake transcripts.
+  no certificate contents, no raw handshake transcripts. Scan failures
+  are shipped to the UI as short error classes ("kubernetes api error
+  (HTTP 403)"), not raw exception text, which could otherwise embed
+  internal endpoints; detail stays in pod logs (v0.2.5).
 
 **Residual risk:** any signed-in console user can trigger scans and read
 the endpoint/verdict inventory. If your threat model requires admin-only
@@ -190,7 +204,7 @@ hardening option in DESIGN.md).
 | 4 | Dependency supply chain | Low | Accepted — known publishers, audit recommended |
 | 5 | RBAC scope | Info | By design — no elevation |
 | 6 | Serving infrastructure | Low | Hardened — TLS 1.3-only (tightened after the prober flagged our own nginx accepting TLS 1.2), CSP headers |
-| 7 | TLS prober backend | Medium | Mitigated — enumerated targets only, session-gated, bounded |
+| 7 | TLS prober backend | Medium | Mitigated — enumerated targets only, session-gated, bounded; loopback bind enforced + scan cooldown in v0.2.5 (round-two review) |
 
 **Overall assessment:** The plugin's security posture is appropriate for an
 MVP console plugin. The views are read-only and configured-data-driven,

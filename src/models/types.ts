@@ -162,6 +162,10 @@ export interface TlsProbeStatus {
   finished?: number;
   error?: string | null;
   targetCount: number;
+  /** True when the routes listing failed (e.g. RBAC) — services-only scan. */
+  routesSkipped?: boolean;
+  /** True when a re-scan was requested during a running scan (chained). */
+  pendingRerun?: boolean;
   openssl: string;
   results: TlsProbeTarget[];
 }

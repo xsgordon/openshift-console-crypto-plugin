@@ -180,7 +180,10 @@ async function loadFixture(name) {
 
   check('OCP 5 default profile = Modern', defaultTlsProfileForOcp(5), 'Modern');
   check('OCP 4 default profile = Intermediate', defaultTlsProfileForOcp(4), 'Intermediate');
-  check('unknown version -> Intermediate fallback', defaultTlsProfileForOcp(0), 'Intermediate');
+  check('unknown version -> NO default (no guessing)', defaultTlsProfileForOcp(0) === undefined, true);
+  check('unreadable cluster, unset profile -> min Unknown', resolveTlsVersions(undefined, undefined).minVersion, 'Unknown');
+  check('unreadable cluster, unset profile -> max Unknown', resolveTlsVersions(undefined, undefined).maxVersion, 'Unknown');
+  check('unreadable cluster, explicit profile still resolves', resolveTlsVersions({ type: 'Modern' }, undefined).minVersion, 'TLS1.3');
   check('parse major from 5.0.3', parseOcpMajor('5.0.3'), 5);
   check('parse major from 4.19.0', parseOcpMajor('4.19.0'), 4);
   check('parse major from undefined', parseOcpMajor(undefined), 0);

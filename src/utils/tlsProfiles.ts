@@ -46,8 +46,16 @@ export function parseOcpMajor(version: string | undefined): number {
  * `ssl-min-ver TLSv1.3` with an unset profile, and the API server, etcd,
  * and kubelet listeners all reject TLS 1.2. OpenShift 4.x defaulted to
  * Intermediate (TLS 1.2 minimum).
+ *
+ * Returns undefined when the cluster version is unreadable: an unset
+ * profile on an UNKNOWN platform must resolve to "Unknown", never to a
+ * guessed minimum. Asserting Intermediate for a 5.x cluster the user
+ * cannot read the version of would present wrong data as fact.
  */
-export function defaultTlsProfileForOcp(ocpMajor: number): TlsProfileType {
+export function defaultTlsProfileForOcp(
+  ocpMajor: number,
+): TlsProfileType | undefined {
+  if (!ocpMajor || ocpMajor < 4) return undefined;
   return ocpMajor >= 5 ? 'Modern' : 'Intermediate';
 }
 
@@ -56,15 +64,20 @@ export function defaultTlsProfileForOcp(ocpMajor: number): TlsProfileType {
  *
  * `defaultProfile` is the platform default for this cluster's OCP version,
  * used when the spec does not set a profile (see defaultTlsProfileForOcp).
+ * When it is undefined (cluster version unreadable) an unset profile
+ * resolves to min/max "Unknown" — data honesty over guessing.
  */
 export function resolveTlsVersions(
   profile?: {
     type?: string;
     custom?: { minTLSVersion?: string };
   },
-  defaultProfile: TlsProfileType = 'Intermediate',
+  defaultProfile?: TlsProfileType,
 ): { minVersion: TlsVersion; maxVersion: TlsVersion } {
   if (!profile?.type) {
+    if (!defaultProfile) {
+      return { minVersion: 'Unknown', maxVersion: 'Unknown' };
+    }
     return {
       minVersion: profileMinVersion(defaultProfile),
       maxVersion: profileMaxVersion(defaultProfile),

@@ -43,8 +43,9 @@ export function useTlsProfiles(): {
   error?: string;
 } {
   // --- Cluster version (drives the platform-default TLS profile) ---
-  // Not gating `loaded` on this watch — users without clusterversions
-  // access simply get the Intermediate fallback.
+  // Not gating `loaded` on this watch — but when it is unreadable the
+  // default resolves to undefined, and unset profiles then show "Unknown"
+  // minimums rather than a guessed (and possibly wrong) Intermediate.
   const [clusterversion] =
     useK8sWatchResource<ClusterVersionResource>({
       groupVersionKind: {
@@ -57,6 +58,7 @@ export function useTlsProfiles(): {
 
   const ocpMajor = parseOcpMajor(clusterversion?.status?.desired?.version);
   const defaultProfile = defaultTlsProfileForOcp(ocpMajor);
+  const versionUnknown = defaultProfile === undefined;
   // --- API Server (cluster singleton named "cluster") ---
   const [apiServer, apiLoaded, apiError] = useK8sWatchResource<APIServerResource>({
     groupVersionKind: {
@@ -132,6 +134,8 @@ export function useTlsProfiles(): {
       pqReadiness: mlKem.enabled ? 'partial' : 'not-ready',
       notes: profile?.type
         ? `TLS profile: ${profile.type}`
+        : versionUnknown
+        ? 'Platform default profile unknown (ClusterVersion unreadable)'
         : `Using platform default profile (${defaultProfile})`,
     });
   }
@@ -165,7 +169,9 @@ export function useTlsProfiles(): {
         pqReadiness: mlKem.enabled ? 'partial' : 'not-ready',
         notes: profile?.type
           ? `TLS profile: ${profile.type}`
-          : `Using platform default profile (${defaultProfile})`,
+          : versionUnknown
+        ? 'Platform default profile unknown (ClusterVersion unreadable)'
+        : `Using platform default profile (${defaultProfile})`,
       });
     }
   }
@@ -209,7 +215,7 @@ export function useTlsProfiles(): {
   // on 5.0.3: the etcd listener rejects TLS 1.2 and negotiates
   // X25519MLKEM768 on TLS 1.3.
   if (etcd) {
-    const etcdMin = defaultProfile === 'Modern' ? 'TLS1.3' : 'TLS1.2';
+    const etcdMin = defaultProfile === undefined ? 'Unknown' : defaultProfile === 'Modern' ? 'TLS1.3' : 'TLS1.2';
     const etcdMax = 'TLS1.3';
     components.push({
       name: 'etcd',
@@ -227,7 +233,9 @@ export function useTlsProfiles(): {
       mlDsaAvailable: false,
       mlDsaEnabled: false,
       pqReadiness: 'not-ready',
-      notes: `etcd TLS is managed by the etcd operator; follows the platform default profile (${defaultProfile}) for this OpenShift version`,
+      notes: versionUnknown
+      ? 'etcd TLS is managed by the etcd operator; platform default unknown (ClusterVersion unreadable)'
+      : `etcd TLS is managed by the etcd operator; follows the platform default profile (${defaultProfile}) for this OpenShift version`,
     });
   }
 

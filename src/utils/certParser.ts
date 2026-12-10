@@ -29,13 +29,9 @@ const MAX_PEM_BLOCKS = 20;
 /** Matches a dotted OID string like "2.16.840.1.101.3.4.3.18". */
 const OID_PATTERN = /^\d+(\.\d+)+$/;
 
-function isOid(value: string): value is string {
-  return OID_PATTERN.test(value);
-}
-
 /** Map an algorithm name (which may be a raw OID) to a friendly label. */
 function friendlyAlgorithmName(name: string): string {
-  if (isOid(name)) {
+  if (OID_PATTERN.test(name)) {
     return ML_DSA_OIDS[name] ?? ML_KEM_OIDS[name] ?? name;
   }
   return name;
@@ -95,7 +91,7 @@ export async function parseCertificateBundle(
 
       // If the signature algorithm name is an OID, it is authoritative for
       // detection; otherwise we only have the friendly name.
-      const signatureAlgorithmOid = isOid(sigAlgName) ? sigAlgName : '';
+      const signatureAlgorithmOid = OID_PATTERN.test(sigAlgName) ? sigAlgName : '';
 
       certs.push({
         secretRef,

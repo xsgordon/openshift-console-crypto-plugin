@@ -6,7 +6,7 @@ versions are actually served, where post-quantum key exchange (ML-KEM) is in
 use, and where certificates still rely on classical signatures (vs ML-DSA)**.
 
 Built and validated against OpenShift 5.0 (console plugin SDK 4.23.x,
-PatternFly 6, React 18). Currently at v0.2.2. Apache-2.0 licensed.
+PatternFly 6, React 18). Apache-2.0 licensed.
 
 ## Why
 
@@ -97,12 +97,18 @@ Tests exercise the *compiled* utility pipeline — the same code the plugin
 runs — not a reimplementation:
 
 ```sh
-npm run test:detection   # 104 checks: cert parsing (incl. a real ML-DSA-65
+npm run test:detection   # 107 checks: cert parsing (incl. a real ML-DSA-65
                          # fixture generated with OpenSSL 3.5), node OS PQ
                          # inference, ML-KEM component inference, TLS profile
                          # matrix, OCP-version platform defaults, watch-churn
                          # fingerprint, live-probe summarization, and two
                          # whole-cluster integration scenarios
+npm run test:hooks       # 6 vitest checks: React hook regressions for both
+                         # shipped effect bugs (probe trigger mode, cert
+                         # parse lifecycle under mid-parse watch churn)
+npm run test:configs     # 5 checks: the three nginx config copies must be
+                         # identical (drift broke the manifest once) + TLS
+                         # 1.3 / ML-KEM property assertions
 npm run test:probe       # 22 checks: the prober's pure logic (port
                          # selection, verdict mapping, s_client parsing)
 ```
@@ -116,7 +122,7 @@ Requires an OpenShift cluster (built for a 5.x console).
 
 ### Quick start — prebuilt images
 
-Prebuilt images are published on Quay (`v0.2.3`, plus `latest`):
+Prebuilt images are published on Quay — release-tagged (see [releases](https://github.com/xsgordon/openshift-console-crypto-plugin/releases)) plus `latest`:
 
 - `quay.io/xsgordon/openshift-console-crypto-plugin` — frontend
 - `quay.io/xsgordon/openshift-console-crypto-plugin-tls-prober` — sidecar

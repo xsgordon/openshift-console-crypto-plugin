@@ -1,5 +1,7 @@
 # Stage 1: Build the plugin
-FROM registry.access.redhat.com/ubi9/nodejs-20:latest AS build
+# Pinned date-stamped tags (review: floating :latest base tags cause
+# supplier drift between rebuilds of the same version).
+FROM registry.access.redhat.com/ubi9/nodejs-20:1-1758500456 AS build
 
 USER 0
 
@@ -14,7 +16,7 @@ COPY src/ src/
 RUN npm run build
 
 # Stage 2: Serve with nginx
-FROM registry.access.redhat.com/ubi9/nginx-124:latest
+FROM registry.access.redhat.com/ubi9/nginx-124:1-1756913337
 
 COPY --from=build /opt/app-root/src/dist /usr/share/nginx/html
 

@@ -302,7 +302,7 @@ src/
 
 `npm run test:detection` compiles the `src/utils` pipeline to plain
 CommonJS (tsconfig.test.json) and runs `scripts/test-cert-detection.cjs`
-— **104 checks** across seven areas:
+— **107 checks** across seven areas:
 
 1. **Certificate parsing** — real fixture certificates (including an
    OpenSSL 3.5–generated ML-DSA-65 cert) run through the actual parser:
@@ -329,14 +329,31 @@ CommonJS (tsconfig.test.json) and runs `scripts/test-cert-detection.cjs`
 7. **Live-probe summarization** — verdict counting (`legacy` headline),
    worst-first display ordering.
 
+`npm run test:hooks` (vitest, jsdom) runs **React hook tests** —
+added after round two of review, prompted by two production bugs shipped
+through exactly this layer: the `useTlsProbe` fetch-mode state machine
+(regression: the v0.2.4 trigger that never sent `?refresh=1`) and the
+`useCertificates` parse lifecycle, including the
+cancel-then-skip-mid-churn race from the original inventory bug. The
+watches and parser are mocked with controllable data, so the
+interleavings are deterministic. **6 checks.**
+
+`npm run test:configs` runs **configuration-consistency checks**: the
+nginx config exists in three copies (baked image, runtime ConfigMap, and
+docs) and drift broke the manifest once — the test asserts the inline
+ConfigMap is byte-identical to `deploy/nginx.conf` and pins the TLS 1.3
+/ ML-KEM / proxy properties. It caught real drift on its first run.
+**5 checks.**
+
 `npm run test:probe` runs the **prober sidecar self-test**
 (`prober/prober.py --selftest`) — 16 checks of its pure logic:
 TLS-port selection from Service ports, verdict mapping, `s_client`
 output parsing, and the group-extraction that drives ML-KEM detection.
 
-**Not covered** by these harnesses (documented honestly): the React hooks'
-`useK8sWatchResource` wiring and PatternFly rendering — those need a
-browser against a live console (future E2E work); the prober's
+**Not covered** by these harnesses (documented honestly): the real
+`useK8sWatchResource` wiring against a live cluster API, PatternFly
+rendering, and E2E behavior — the hook tests mock the SDK watches, so
+they pin orchestration logic, not connectivity; the prober's
 *live-network* behavior (API enumeration, real handshakes) is likewise
 only verifiable in-cluster — its parsing/verdict logic is what the
 self-test pins.
