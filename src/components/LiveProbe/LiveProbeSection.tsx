@@ -29,14 +29,41 @@ import {
   Th,
   Td,
 } from '@patternfly/react-table';
-import type { TlsProbeStatus, TlsProbeTarget, TlsProbeVerdict } from '@/models/types';
+import type {
+  TlsProbeStatus,
+  TlsProbeTarget,
+  TlsProbeVerdict,
+} from '@/models/types';
 import { summarizeProbe, orderProbeResults } from '@/utils/tlsProbe';
+import { DataSourceTag } from '../DataSourceTag';
 
 interface LiveProbeSectionProps {
   data: TlsProbeStatus | null;
   scanning: boolean;
   error?: string;
   rescan: () => void;
+}
+
+/**
+ * Route termination provenance. What an observation covers depends on
+ * where TLS terminates: edge = the router's TLS; passthrough = the
+ * workload's own TLS end-to-end (the observation IS the workload's
+ * handshake); reencrypt = the router side only — the backend leg is
+ * re-encrypted and NOT visible from the route.
+ */
+function terminationLabel(
+  termination: TlsProbeTarget['termination'],
+): React.ReactNode {
+  switch (termination) {
+    case 'edge':
+      return <Label color="grey" isCompact>router TLS</Label>;
+    case 'passthrough':
+      return <Label color="grey" isCompact>end-to-end workload TLS</Label>;
+    case 'reencrypt':
+      return <Label color="grey" isCompact>router side only</Label>;
+    default:
+      return null;
+  }
 }
 
 function verdictLabel(verdict: TlsProbeVerdict): React.ReactNode {
@@ -173,12 +200,45 @@ export const LiveProbeSection: React.FC<LiveProbeSectionProps> = ({
                       </div>
                     </Td>
                     <Td>{t.kind}</Td>
-                    <Td>{verdictLabel(t.verdict)}</Td>
+                    <Td>
+                      {verdictLabel(t.verdict)}
+                      {t.termination && (
+                        <div style={{ marginTop: 'var(--pf-t--global--spacer--xs)' }}>
+                          {terminationLabel(t.termination)}
+                        </div>
+                      )}
+                      {t.termination === 'reencrypt' && (
+                        <div
+                          style={{
+                            fontSize: 'var(--pf-t--global--font--size--xs)',
+                            color: 'var(--pf-t--global--color--200)',
+                          }}
+                        >
+                          backends: not visible
+                        </div>
+                      )}
+                    </Td>
                     <Td>{t.negotiatedGroup ?? '—'}</Td>
                   </Tr>
                 ))}
               </Tbody>
             </Table>
+
+            {/* ACS boundary: what routes CANNOT show. */}
+            <div
+              style={{
+                marginTop: 'var(--pf-t--global--spacer--md)',
+                fontSize: 'var(--pf-t--global--font--size--sm)',
+                color: 'var(--pf-t--global--color--200)',
+              }}
+            >
+              <span>
+                Re-encrypted backend TLS and workload-level crypto is not
+                visible from routes — Advanced Cluster Security (ACS)
+                covers that boundary.
+              </span>{' '}
+              <DataSourceTag kind="future-acs" />
+            </div>
           </>
         )}
 

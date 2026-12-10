@@ -43,18 +43,26 @@ import CryptoDashboardPage from '../CryptoDashboardPage';
 afterEach(cleanup);
 
 describe('CryptoDashboardPage', () => {
-  it('renders the title and every section when loaded', () => {
+  it('renders the title, banner, cards, and every section when loaded', () => {
     clusterState.loaded = true;
     render(<CryptoDashboardPage />);
 
     expect(screen.getByText('Cluster Cryptography')).toBeTruthy();
-    expect(screen.getByText('TLS Versions')).toBeTruthy();
-    expect(screen.getByText('ML-KEM (FIPS 203)')).toBeTruthy();
-    expect(screen.getByText('ML-DSA (FIPS 204)')).toBeTruthy();
+    // Posture banner rollup (empty state -> honest unknown)
+    expect(screen.getByText('Quantum readiness unknown')).toBeTruthy();
+    // Data-source legend line
+    expect(screen.getByText(/Data sources: green/)).toBeTruthy();
+    // Four status cards
+    expect(screen.getByText('Key Exchange')).toBeTruthy();
+    expect(screen.getByText('Certificate Signatures')).toBeTruthy();
+    expect(screen.getByText('FIPS')).toBeTruthy();
+    expect(screen.getByText('Operators')).toBeTruthy();
+    // Sections
     expect(screen.getByText('Component Configuration')).toBeTruthy();
     expect(screen.getByText('Node Crypto Policy Distribution')).toBeTruthy();
     expect(screen.getByText('Certificate Inventory')).toBeTruthy();
     expect(screen.getByText('Live TLS Liveness Scan')).toBeTruthy();
+    expect(screen.getByText('Recommendations')).toBeTruthy();
   });
 
   it('shows the loading state before the cluster data arrives', () => {

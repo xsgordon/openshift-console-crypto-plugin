@@ -19,13 +19,17 @@ import {
   ProgressMeasureLocation,
 } from '@patternfly/react-core';
 import type { NodeCryptoPolicy } from '@/models/types';
+import { DataSourceTag, type DataSourceKind } from '../DataSourceTag';
 
 interface CryptoPolicySectionProps {
   nodePolicies: NodeCryptoPolicy[];
+  /** Data-provenance tag rendered in the card title when provided. */
+  sourceTag?: DataSourceKind;
 }
 
 export const CryptoPolicySection: React.FC<CryptoPolicySectionProps> = ({
   nodePolicies,
+  sourceTag,
 }) => {
   // Group nodes by full policy string
   const policyGroups = new Map<string, NodeCryptoPolicy[]>();
@@ -43,7 +47,14 @@ export const CryptoPolicySection: React.FC<CryptoPolicySectionProps> = ({
 
   return (
     <Card>
-      <CardTitle>Node Crypto Policy Distribution</CardTitle>
+      <CardTitle>
+        {sourceTag && (
+          <span style={{ marginRight: 'var(--pf-t--global--spacer--sm)' }}>
+            <DataSourceTag kind={sourceTag} />
+          </span>
+        )}
+        Node Crypto Policy Distribution
+      </CardTitle>
       <CardBody>
         {totalNodes === 0 ? (
           <p>No node crypto policy data available.</p>

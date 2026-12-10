@@ -1,8 +1,13 @@
 /**
  * CryptoDashboardPage — main dashboard page component.
  *
- * This is the entry point registered in console-extensions.json.
- * It aggregates all crypto data and renders the dashboard layout.
+ * Restructured to the team-blessed mockup ("Cryptography posture" view):
+ * a posture rollup banner, four provenance-tagged status cards, upgraded
+ * component table with per-row provenance and CR deep-links, the live
+ * scan with route-termination badges + ACS boundary note, certificate
+ * inventory with algorithm distribution + expiry warnings, and a derived
+ * recommendations list. Every panel carries a data-source tag and the
+ * legend at the top explains the palette.
  */
 
 import React from 'react';
@@ -18,13 +23,20 @@ import {
 import { DocumentTitle } from '@openshift-console/dynamic-plugin-sdk';
 import { useClusterCryptoConfig } from '@/hooks/useClusterCryptoConfig';
 import { useTlsProbe } from '@/hooks/useTlsProbe';
-import { TlsStatusCard } from './SummaryCards/TlsStatusCard';
-import { MlKemStatusCard } from './SummaryCards/MlKemStatusCard';
-import { MlDsaStatusCard } from './SummaryCards/MlDsaStatusCard';
+import { summarizeProbe } from '@/utils/tlsProbe';
+import { derivePosture, certCounts } from '@/utils/posture';
+import { deriveRecommendations } from '@/utils/recommendations';
+import { DataSourceTag, DATA_SOURCE_LEGEND } from './DataSourceTag';
+import { PostureBanner } from './PostureBanner';
+import { KeyExchangeCard } from './StatusCards/KeyExchangeCard';
+import { SignatureCard } from './StatusCards/SignatureCard';
+import { FipsCard } from './StatusCards/FipsCard';
+import { OperatorsCard } from './StatusCards/OperatorsCard';
 import { ComponentTable } from './ComponentTable/ComponentTable';
 import { CryptoPolicySection } from './CryptoPolicy/CryptoPolicySection';
 import { CertificateInventory } from './Certificates/CertificateInventory';
 import { LiveProbeSection } from './LiveProbe/LiveProbeSection';
+import { Recommendations } from './Recommendations/Recommendations';
 
 import './CryptoDashboardPage.css';
 
@@ -46,6 +58,30 @@ const CryptoDashboardPage: React.FC = () => {
     );
   }
 
+  // --- Posture rollup (observed counts beat configured inference) ---
+  const probeSummary =
+    probe.data && probe.data.results.length > 0
+      ? summarizeProbe(probe.data.results)
+      : null;
+  const posture = derivePosture({
+    probe: probeSummary
+      ? { pqCount: probeSummary.pqReady, total: probeSummary.total }
+      : null,
+    config: {
+      enabledCount: state.components.filter((c) => c.mlKemEnabled).length,
+      total: state.components.length,
+    },
+    certs: certCounts(state.certificates),
+  });
+
+  // Rough operator-observation proxy for the self-report shell: distinct
+  // namespaces seen by the live scan (honest — namespaces, not operators).
+  const observedNamespaces = probeSummary
+    ? new Set(probe.data?.results.map((r) => r.namespace)).size
+    : null;
+
+  const recommendations = deriveRecommendations(state, probeSummary);
+
   return (
     // No <Page> wrapper: the console host already renders the Page chrome
     // (masthead, sidebar, main area) around plugin routes. A nested Page
@@ -61,6 +97,17 @@ const CryptoDashboardPage: React.FC = () => {
           Cryptographic posture overview — TLS versions, post-quantum key
           exchange (ML-KEM), and post-quantum signatures (ML-DSA).
         </p>
+        <p
+          className="crypto-dashboard__subtitle"
+          style={{ fontSize: 'var(--pf-t--global--font--size--xs)' }}
+        >
+          {DATA_SOURCE_LEGEND}
+        </p>
+      </PageSection>
+
+      {/* Posture rollup banner */}
+      <PageSection>
+        <PostureBanner summary={posture} />
       </PageSection>
 
       {state.error && (
@@ -71,36 +118,37 @@ const CryptoDashboardPage: React.FC = () => {
         </PageSection>
       )}
 
-      {/* Summary cards */}
+      {/* Four provenance-tagged status cards */}
       <PageSection>
         <Grid hasGutter>
-          <GridItem md={4}>
-            <TlsStatusCard
-              status={state.tlsReadiness}
-              components={state.components}
+          <GridItem md={6} lg={3}>
+            <KeyExchangeCard
+              probeSummary={probeSummary}
+              configEnabledCount={
+                state.components.filter((c) => c.mlKemEnabled).length
+              }
+              configTotal={state.components.length}
             />
           </GridItem>
-          <GridItem md={4}>
-            <MlKemStatusCard
-              status={state.mlKemReadiness}
-              components={state.components}
-            />
+          <GridItem md={6} lg={3}>
+            <SignatureCard certificates={state.certificates} />
           </GridItem>
-          <GridItem md={4}>
-            <MlDsaStatusCard
-              status={state.mlDsaReadiness}
-              certificates={state.certificates}
-            />
+          <GridItem md={6} lg={3}>
+            <FipsCard />
+          </GridItem>
+          <GridItem md={6} lg={3}>
+            <OperatorsCard observedNamespaces={observedNamespaces} />
           </GridItem>
         </Grid>
       </PageSection>
 
       <Divider />
 
-      {/* Component detail table */}
+      {/* Component detail table (configured surfaces) */}
       <PageSection>
         <Title headingLevel="h2" size="xl">
-          Component Configuration
+          Component Configuration{' '}
+          <DataSourceTag kind="available-today" />
         </Title>
         <ComponentTable components={state.components} />
       </PageSection>
@@ -109,14 +157,10 @@ const CryptoDashboardPage: React.FC = () => {
 
       {/* Node crypto policy */}
       <PageSection>
-        <CryptoPolicySection nodePolicies={state.nodePolicies} />
-      </PageSection>
-
-      <Divider />
-
-      {/* Certificate inventory */}
-      <PageSection>
-        <CertificateInventory certificates={state.certificates} />
+        <CryptoPolicySection
+          nodePolicies={state.nodePolicies}
+          sourceTag="available-today"
+        />
       </PageSection>
 
       <Divider />
@@ -129,6 +173,26 @@ const CryptoDashboardPage: React.FC = () => {
           error={probe.error}
           rescan={probe.rescan}
         />
+      </PageSection>
+
+      <Divider />
+
+      {/* Certificate inventory (derivable) */}
+      <PageSection>
+        <CertificateInventory
+          certificates={state.certificates}
+          sourceTag="derivable"
+        />
+      </PageSection>
+
+      <Divider />
+
+      {/* Actionable findings */}
+      <PageSection>
+        <Title headingLevel="h2" size="xl">
+          Recommendations
+        </Title>
+        <Recommendations items={recommendations} />
       </PageSection>
     </>
   );

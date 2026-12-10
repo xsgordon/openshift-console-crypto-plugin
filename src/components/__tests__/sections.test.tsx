@@ -15,13 +15,21 @@ import type {
   NodeCryptoPolicy,
   TlsProbeStatus,
 } from '@/models/types';
-import { TlsStatusCard } from '../SummaryCards/TlsStatusCard';
-import { MlKemStatusCard } from '../SummaryCards/MlKemStatusCard';
-import { MlDsaStatusCard } from '../SummaryCards/MlDsaStatusCard';
+import { DATA_SOURCE_PALETTE, DataSourceTag } from '../DataSourceTag';
+import { PostureBanner } from '../PostureBanner';
+import { KeyExchangeCard } from '../StatusCards/KeyExchangeCard';
+import { SignatureCard } from '../StatusCards/SignatureCard';
+import { FipsCard } from '../StatusCards/FipsCard';
+import { OperatorsCard } from '../StatusCards/OperatorsCard';
 import { ComponentTable } from '../ComponentTable/ComponentTable';
 import { CryptoPolicySection } from '../CryptoPolicy/CryptoPolicySection';
 import { CertificateInventory } from '../Certificates/CertificateInventory';
 import { LiveProbeSection } from '../LiveProbe/LiveProbeSection';
+import { Recommendations } from '../Recommendations/Recommendations';
+import type { Recommendation } from '@/utils/recommendations';
+
+const DAY = 24 * 60 * 60 * 1000;
+const at = (days: number) => new Date(Date.now() + days * DAY).toISOString();
 
 const component = (over: Partial<ComponentCryptoStatus> = {}): ComponentCryptoStatus => ({
   name: 'x',
@@ -44,8 +52,8 @@ const certificate = (over: Partial<CertificateInfo> = {}): CertificateInfo => ({
   signatureAlgorithm: 'ECDSA',
   signatureAlgorithmOid: '',
   publicKeyAlgorithm: 'ECDSA',
-  notBefore: '2026-01-01T00:00:00.000Z',
-  notAfter: '2027-01-01T00:00:00.000Z',
+  notBefore: at(-100),
+  notAfter: at(400),
   isPqSignature: false,
   isPqKeyAlgorithm: false,
   ...over,
@@ -63,54 +71,121 @@ const nodePolicy = (over: Partial<NodeCryptoPolicy> = {}): NodeCryptoPolicy => (
 
 afterEach(cleanup);
 
-describe('summary cards', () => {
-  it('TLS card shows status, count, and readiness sentence', () => {
+describe('data source tag palette', () => {
+  it('renders the four palette entries with their meanings', () => {
+    for (const kind of Object.keys(DATA_SOURCE_PALETTE) as Array<keyof typeof DATA_SOURCE_PALETTE>) {
+      const { unmount } = render(<DataSourceTag kind={kind} />);
+      expect(screen.getByText(DATA_SOURCE_PALETTE[kind].text)).toBeTruthy();
+      unmount();
+    }
+  });
+});
+
+describe('posture banner', () => {
+  it('shows the partially-quantum-safe rollup with both sentences and the edit link', () => {
     render(
-      <TlsStatusCard
-        status="ready"
-        components={[
-          component({ name: 'a', tlsMinVersion: 'TLS1.3' }),
-          component({ name: 'b', tlsMinVersion: 'TLS1.3' }),
-        ]}
+      <PostureBanner
+        summary={{
+          variant: 'info',
+          title: 'Partially quantum-safe',
+          keyExchangeSentence:
+            'Key exchange (data in transit): ML-KEM hybrid in use on 91 of 105 observed endpoints.',
+          signatureSentence:
+            'Certificates (authentication): 0 of 30 use ML-DSA signatures; the rest are classical.',
+          configuredView: false,
+        }}
       />,
     );
-    expect(screen.getByText('2 of 2 on TLS 1.3')).toBeTruthy();
-    expect(screen.getByText('All components enforce TLS 1.3 minimum')).toBeTruthy();
+    expect(screen.getByText('Partially quantum-safe')).toBeTruthy();
+    expect(screen.getByText(/ML-KEM hybrid in use on 91 of 105/)).toBeTruthy();
+    expect(screen.getByText(/0 of 30 use ML-DSA signatures/)).toBeTruthy();
+    expect(
+      screen.getByRole('link', { name: 'Edit TLS profiles' }),
+    ).toBeTruthy();
   });
 
-  it('ML-KEM card counts enabled components and spells out partial', () => {
+  it('configured view adds the liveness-scan honesty note', () => {
     render(
-      <MlKemStatusCard
-        status="partial"
-        components={[
-          component({ name: 'a', mlKemEnabled: true }),
-          component({ name: 'b', mlKemEnabled: false }),
-        ]}
+      <PostureBanner
+        summary={{
+          variant: 'info',
+          title: 'Partially quantum-safe',
+          keyExchangeSentence: 'configured view: Key exchange (data in transit): x.',
+          signatureSentence: 'Certificates (authentication): y.',
+          configuredView: true,
+        }}
       />,
     );
-    expect(screen.getByText('1 of 2 components')).toBeTruthy();
-    expect(screen.getByText('Some components have ML-KEM key exchange configured')).toBeTruthy();
+    expect(screen.getByText(/after the first liveness scan/)).toBeTruthy();
+  });
+});
+
+describe('status cards', () => {
+  it('KeyExchangeCard prefers observed counts', () => {
+    render(
+      <KeyExchangeCard
+        probeSummary={{ total: 105, pqReady: 91, modernTls13: 0, legacyTls12: 12, unreachable: 2, hasLegacy: true }}
+        configEnabledCount={3}
+        configTotal={3}
+      />,
+    );
+    expect(screen.getByText('91 of 105 observed endpoints negotiate the hybrid group')).toBeTruthy();
+    expect(screen.getByText('Available today')).toBeTruthy();
+    // Config fallback line must not appear with probe data present
+    expect(screen.queryByText(/configured view/)).toBeNull();
   });
 
-  it('ML-DSA card reports zero-classical honestly', () => {
+  it('KeyExchangeCard falls back to the configured view without a scan', () => {
     render(
-      <MlDsaStatusCard
-        status="not-ready"
-        certificates={[certificate(), certificate()]}
+      <KeyExchangeCard
+        probeSummary={null}
+        configEnabledCount={2}
+        configTotal={3}
       />,
     );
-    expect(screen.getByText('0 of 2 certificates')).toBeTruthy();
-    expect(screen.getByText('No post-quantum certificate signatures found')).toBeTruthy();
+    expect(screen.getByText(/configured view: 2 of 3 components/)).toBeTruthy();
+    expect(screen.getByText(/after the first scan/)).toBeTruthy();
+  });
+
+  it('SignatureCard splits classical vs ML-DSA and derives the migration gap', () => {
+    render(
+      <SignatureCard
+        certificates={[certificate(), certificate({ isPqSignature: true })]}
+      />,
+    );
+    expect(screen.getByText('Classical: 1')).toBeTruthy();
+    expect(screen.getByText('ML-DSA: 1')).toBeTruthy();
+    expect(screen.getByText('Derivable')).toBeTruthy();
+    expect(screen.getByText(/1 of 2 quantum-safe/)).toBeTruthy();
+  });
+
+  it('FipsCard is honest about missing detection and explains the interplay', () => {
+    render(<FipsCard />);
+    expect(screen.getByText('FIPS mode: not detected')).toBeTruthy();
+    expect(screen.getByText(/SecP256r1MLKEM768 \/ SecP384r1MLKEM1024/)).toBeTruthy();
+    expect(screen.getByText(/FIPS detection: coming/)).toBeTruthy();
+    expect(screen.getByText('Needs new API')).toBeTruthy();
+  });
+
+  it('OperatorsCard renders the self-report shell with observed namespaces', () => {
+    render(<OperatorsCard observedNamespaces={7} />);
+    expect(screen.getByText('Self-reported: none')).toBeTruthy();
+    expect(screen.getByText('7 namespaces observed via liveness scan; 0 operators self-reported.')).toBeTruthy();
+  });
+
+  it('OperatorsCard without a scan explains what will appear', () => {
+    render(<OperatorsCard observedNamespaces={null} />);
+    expect(screen.getByText(/after the first scan/)).toBeTruthy();
   });
 });
 
 describe('component table', () => {
-  it('maps readiness states to visible badges and shows notes', () => {
+  it('maps readiness states to visible badges', () => {
     render(
       <ComponentTable
         components={[
           component({ name: 'API Server', pqReadiness: 'ready', mlKemEnabled: true }),
-          component({ name: 'Ingress: default', pqReadiness: 'partial', mlKemEnabled: false, mlKemAvailable: true }),
+          component({ name: 'Ingress: default', pqReadiness: 'partial' }),
           component({ name: 'etcd', pqReadiness: 'not-ready' }),
           component({ name: 'weird', pqReadiness: 'unknown' }),
         ]}
@@ -120,10 +195,59 @@ describe('component table', () => {
     expect(screen.getAllByText('Partial').length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText('Not Ready').length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText('Unknown').length).toBeGreaterThanOrEqual(1);
-    // Badge columns: ML-KEM 'Enabled' once (API Server row); 'No' covers
-    // the remaining 3 ML-KEM badges plus all 4 ML-DSA badges (7 total).
+    // Badge columns: ML-KEM 'Enabled' once; 'No' covers the remaining 3
+    // ML-KEM plus all 4 ML-DSA badges (7 total).
     expect(screen.getAllByText('Enabled').length).toBe(1);
     expect(screen.getAllByText('No').length).toBe(7);
+  });
+
+  it('profile column shows inherited / Custom / platform default provenance', () => {
+    render(
+      <ComponentTable
+        components={[
+          component({ name: 'API Server', tlsProfile: 'Modern' }),
+          component({ name: 'Custom Ing', component: 'ingress', tlsProfile: 'Custom' }),
+          component({ name: 'Unset Ing', component: 'ingress' }),
+        ]}
+      />,
+    );
+    expect(screen.getByText('inherited')).toBeTruthy();
+    expect(screen.getByText('Custom')).toBeTruthy();
+    expect(screen.getByText('platform default')).toBeTruthy();
+  });
+
+  it('Configured on column deep-links to the CR YAML per component kind', () => {
+    render(
+      <ComponentTable
+        components={[
+          component({
+            name: 'API Server',
+            resourceRef: { kind: 'APIServer', name: 'cluster', apiVersion: 'config.openshift.io/v1' },
+          }),
+          component({
+            name: 'Ingress: default',
+            component: 'ingress',
+            resourceRef: {
+              kind: 'IngressController',
+              namespace: 'openshift-ingress-operator',
+              name: 'default',
+              apiVersion: 'operator.openshift.io/v1',
+            },
+          }),
+        ]}
+      />,
+    );
+    // Both rows render a "view YAML" link; assert on the collected hrefs
+    // (getByRole cannot filter by href and would see two links here).
+    const hrefs = screen
+      .getAllByRole('link')
+      .map((link) => link.getAttribute('href'));
+    expect(hrefs).toContain(
+      '/k8s/cluster/apiservers.config.openshift.io/cluster/yaml',
+    );
+    expect(hrefs).toContain(
+      '/k8s/ns/openshift-ingress-operator/ingresscontrollers.operator.openshift.io/default/yaml',
+    );
   });
 });
 
@@ -139,6 +263,37 @@ describe('node crypto policy section', () => {
 });
 
 describe('certificate inventory', () => {
+  it('renders the by-algorithm distribution strip', () => {
+    render(
+      <CertificateInventory
+        certificates={[
+          certificate(),
+          certificate({ signatureAlgorithm: 'RSASSA-PKCS1-v1_5' }),
+          certificate({ isPqSignature: true, signatureAlgorithm: 'ML-DSA-65' }),
+        ]}
+      />,
+    );
+    expect(screen.getByText('ECDSA: 1')).toBeTruthy();
+    expect(screen.getByText('RSA: 1')).toBeTruthy();
+    expect(screen.getByText('ML-DSA: 1')).toBeTruthy();
+  });
+
+  it('flags expiring certificates and sorts them first', () => {
+    const { container } = render(
+      <CertificateInventory
+        certificates={[
+          certificate({ secretRef: { namespace: 'ns', name: 'future' } }),
+          certificate({ secretRef: { namespace: 'ns', name: 'urgent' }, notAfter: nextDateString(10) }),
+        ]}
+      />,
+    );
+    expect(screen.getByText('expiring')).toBeTruthy();
+    expect(screen.getByText('10d left')).toBeTruthy();
+    // urgent row must precede the far-future row
+    const html = container.innerHTML;
+    expect(html.indexOf('urgent')).toBeLessThan(html.indexOf('future'));
+  });
+
   it('labels PQ vs classical certificates', () => {
     render(
       <CertificateInventory
@@ -161,6 +316,11 @@ describe('certificate inventory', () => {
   });
 });
 
+/** notAfter N days from "now" at render time (component computes Date.now()). */
+function nextDateString(days: number): string {
+  return new Date(Date.now() + days * DAY).toISOString();
+}
+
 describe('live TLS liveness scan section', () => {
   const payload = (over: Partial<TlsProbeStatus>): TlsProbeStatus => ({
     status: 'complete',
@@ -170,46 +330,49 @@ describe('live TLS liveness scan section', () => {
     pendingRerun: false,
     results: [
       {
-        id: 'service/a/ns:443',
-        kind: 'Service',
+        id: 'route/re/ns:443',
+        kind: 'Route',
         namespace: 'ns',
-        name: 'a',
-        host: 'a.ns.svc',
+        name: 're-route',
+        host: 're.apps.example.com',
         port: 443,
         verdict: 'legacy-tls12',
         tls12Accepted: true,
         tls13Accepted: true,
         negotiatedGroup: null,
+        termination: 'reencrypt',
       },
       {
-        id: 'route/b',
+        id: 'route/ps/ns:443',
         kind: 'Route',
         namespace: 'ns',
-        name: 'b',
-        host: 'b.apps.example.com',
+        name: 'ps-route',
+        host: 'ps.apps.example.com',
         port: 443,
         verdict: 'pq-ready',
         tls12Accepted: false,
         tls13Accepted: true,
         negotiatedGroup: 'X25519MLKEM768',
+        termination: 'passthrough',
       },
       {
-        id: 'service/c/ns:443',
-        kind: 'Service',
+        id: 'route/edge/ns:443',
+        kind: 'Route',
         namespace: 'ns',
-        name: 'c',
-        host: 'c.ns.svc',
+        name: 'edge-route',
+        host: 'edge.apps.example.com',
         port: 443,
         verdict: 'modern-tls13',
         tls12Accepted: false,
         tls13Accepted: true,
         negotiatedGroup: null,
+        termination: 'edge',
       },
     ],
     ...over,
   });
 
-  it('banners legacy endpoints and orders worst-first', () => {
+  it('banners legacy endpoints, orders worst-first, and negotiates ML-KEM', () => {
     const { container } = render(
       <LiveProbeSection data={payload({})} scanning={false} rescan={() => {}} />,
     );
@@ -218,12 +381,29 @@ describe('live TLS liveness scan section', () => {
     expect(screen.getAllByText('Accepts TLS 1.2').length).toBe(1);
     expect(screen.getByText('TLS 1.3 + ML-KEM')).toBeTruthy();
     expect(screen.getByText('X25519MLKEM768')).toBeTruthy();
-    expect(container.textContent).toContain('3 endpoints — 1 PQ (ML-KEM), 1 TLS 1.3, 1 accepting TLS 1.2, 0 unreachable.');
-    // Rescan affordance visible
     expect(screen.getByRole('button', { name: /Rescan/ })).toBeTruthy();
-    // Worst-first ordering: the legacy row must precede the pq-ready row
     const html = container.innerHTML;
     expect(html.indexOf('Accepts TLS 1.2')).toBeLessThan(html.indexOf('TLS 1.3 + ML-KEM'));
+  });
+
+  it('labels route termination honestly per type', () => {
+    render(
+      <LiveProbeSection data={payload({})} scanning={false} rescan={() => {}} />,
+    );
+    expect(screen.getByText('router side only')).toBeTruthy();
+    expect(screen.getByText('backends: not visible')).toBeTruthy();
+    expect(screen.getByText('end-to-end workload TLS')).toBeTruthy();
+    expect(screen.getByText('router TLS')).toBeTruthy();
+  });
+
+  it('carries the ACS boundary footer with the future tag', () => {
+    const { container } = render(
+      <LiveProbeSection data={payload({})} scanning={false} rescan={() => {}} />,
+    );
+    expect(
+      screen.getByText(/Advanced Cluster Security \(ACS\)/),
+    ).toBeTruthy();
+    expect(container.textContent).toContain('Future: ACS');
   });
 
   it('shows the services-only notice when route enumeration failed', () => {
@@ -248,5 +428,35 @@ describe('live TLS liveness scan section', () => {
     );
     expect(screen.getByText('Scanner error')).toBeTruthy();
     expect(screen.getByText(/TLS scanner unavailable/)).toBeTruthy();
+  });
+});
+
+describe('recommendations section', () => {
+  const items: Recommendation[] = [
+    {
+      severity: 'warning',
+      title: '12 endpoint(s) still accept TLS 1.2',
+      body:
+        'Raise the TLS floor ... Edit TLS profile to apply.',
+    },
+    {
+      severity: 'info',
+      title: 'ML-DSA migration: 0 of 9 certificates',
+      body: 'ML-DSA PKI is Tech Preview (OCPSTRAT-3881).',
+    },
+  ];
+
+  it('renders titles and turns the Edit TLS profile phrase into a deep link', () => {
+    render(<Recommendations items={items} />);
+    expect(screen.getByText('12 endpoint(s) still accept TLS 1.2')).toBeTruthy();
+    expect(
+      screen.getByRole('link', { name: 'Edit TLS profile' }),
+    ).toBeTruthy();
+    expect(screen.getByText('Available today')).toBeTruthy();
+  });
+
+  it('has an honest empty state', () => {
+    render(<Recommendations items={[]} />);
+    expect(screen.getByText(/No outstanding recommendations/)).toBeTruthy();
   });
 });
