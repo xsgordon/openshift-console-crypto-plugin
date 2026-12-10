@@ -11,11 +11,12 @@
     "build:dev": "npm run clean && webpack",
     "typecheck": "tsc --noEmit",
     "test:detection": "npx tsc -p tsconfig.test.json && echo '{\"type\": \"commonjs\"}' > .test-build/package.json && node scripts/test-cert-detection.cjs",
-    "test:probe": "python3 prober/prober.py --selftest",
+    "test:probe": "python3 prober/prober.py --selftest && python3 prober/test_state.py",
     "lint": "eslint src/ --ext .ts,.tsx",
     "lint:fix": "eslint src/ --ext .ts,.tsx --fix",
-    "test:configs": "node scripts/test-configs.cjs",
-    "test:hooks": "vitest run"
+    "test:hooks": "vitest run",
+    "test:manifests": "node scripts/test-manifests.cjs",
+    "test": "npm run test:detection && npm run test:hooks && npm run test:manifests && npm run test:probe"
   },
   "devDependencies": {
     "@openshift-console/dynamic-plugin-sdk": "4.23.0",
@@ -33,6 +34,7 @@
     "eslint-plugin-react": "^7.34.0",
     "eslint-plugin-react-hooks": "^4.6.0",
     "file-loader": "6.2.0",
+    "js-yaml": "^5.6.0",
     "jsdom": "^26.1.0",
     "react": "18.3.1",
     "react-dom": "18.3.1",

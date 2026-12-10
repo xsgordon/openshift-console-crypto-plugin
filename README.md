@@ -97,21 +97,33 @@ Tests exercise the *compiled* utility pipeline — the same code the plugin
 runs — not a reimplementation:
 
 ```sh
+npm test                 # everything below, in one command
 npm run test:detection   # 107 checks: cert parsing (incl. a real ML-DSA-65
                          # fixture generated with OpenSSL 3.5), node OS PQ
                          # inference, ML-KEM component inference, TLS profile
                          # matrix, OCP-version platform defaults, watch-churn
                          # fingerprint, live-probe summarization, and two
                          # whole-cluster integration scenarios
-npm run test:hooks       # 6 vitest checks: React hook regressions for both
-                         # shipped effect bugs (probe trigger mode, cert
-                         # parse lifecycle under mid-parse watch churn)
-npm run test:configs     # 5 checks: the three nginx config copies must be
-                         # identical (drift broke the manifest once) + TLS
-                         # 1.3 / ML-KEM property assertions
-npm run test:probe       # 22 checks: the prober's pure logic (port
+npm run test:hooks       # 21 vitest checks: React hooks AND component
+                         # rendering — probe fetch-mode state machine, cert
+                         # parse lifecycle under mid-parse churn, component
+                         # construction across cluster versions, badge/banner
+                         # mapping, and a full-page smoke test
+npm run test:manifests   # 17 checks: nginx three-copy identity + a security
+                         # posture gate — the prober ClusterRole must remain
+                         # exactly services+routes get/list, securityContext
+                         # blocks and pinned image refs are required
+npm run test:probe       # 41 checks: the prober's pure logic (port
                          # selection, verdict mapping, s_client parsing)
+                         # plus state-machine tests over a real in-process
+                         # HTTP server — self-start, rescan cooldown,
+                         # rerun chaining, error classification, and the
+                         # JSON payload contract shared with the TypeScript
+                         # TlsProbeStatus interface
 ```
+
+CI (GitHub Actions) runs lint, typecheck, the production build, and all
+suites on every push and pull request.
 
 Fixture certificates are throwaway test material generated for this project;
 private keys are never committed.

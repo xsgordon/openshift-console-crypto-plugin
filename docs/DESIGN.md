@@ -300,6 +300,8 @@ src/
 
 ## Testing
 
+`npm test` runs every suite; each is also invocable on its own.
+
 `npm run test:detection` compiles the `src/utils` pipeline to plain
 CommonJS (tsconfig.test.json) and runs `scripts/test-cert-detection.cjs`
 — **107 checks** across seven areas:
@@ -329,21 +331,29 @@ CommonJS (tsconfig.test.json) and runs `scripts/test-cert-detection.cjs`
 7. **Live-probe summarization** — verdict counting (`legacy` headline),
    worst-first display ordering.
 
-`npm run test:hooks` (vitest, jsdom) runs **React hook tests** —
-added after round two of review, prompted by two production bugs shipped
-through exactly this layer: the `useTlsProbe` fetch-mode state machine
-(regression: the v0.2.4 trigger that never sent `?refresh=1`) and the
-`useCertificates` parse lifecycle, including the
-cancel-then-skip-mid-churn race from the original inventory bug. The
-watches and parser are mocked with controllable data, so the
-interleavings are deterministic. **6 checks.**
+`npm run test:hooks` (vitest, jsdom, React Testing Library) runs
+**hook and component tests** — added after round two of review,
+prompted by two production bugs shipped through exactly this layer:
+the `useTlsProbe` fetch-mode state machine (regression: the v0.2.4
+trigger that never sent `?refresh=1`), the `useCertificates` parse
+lifecycle including the cancel-then-skip-mid-churn race, and the
+`useTlsProfiles` component construction across cluster versions
+(including the unreadable-ClusterVersion -> Unknown fix). Component
+tests assert human-visible outputs — badges, banners, counts, notes —
+and a full-page smoke test guards page assembly. The watches and
+parser are mocked with controllable data, so the interleavings are
+deterministic. **21 checks.**
 
-`npm run test:configs` runs **configuration-consistency checks**: the
-nginx config exists in three copies (baked image, runtime ConfigMap, and
-docs) and drift broke the manifest once — the test asserts the inline
-ConfigMap is byte-identical to `deploy/nginx.conf` and pins the TLS 1.3
-/ ML-KEM / proxy properties. It caught real drift on its first run.
-**5 checks.**
+`npm run test:manifests` runs **manifest and configuration
+consistency checks**: the nginx config exists in three copies (baked
+image, runtime ConfigMap, and docs) and drift broke the manifest once —
+the test asserts the inline ConfigMap is byte-identical to
+`deploy/nginx.conf` and pins the TLS 1.3 / ML-KEM / loopback-proxy
+properties (it caught real drift on its first run). The same script is
+a **security-posture gate**: the prober ClusterRole must remain exactly
+`services`+`routes` get/list, pod/container securityContext blocks and
+pinned quay image references are required — widening any of it fails
+CI. **17 checks.**
 
 `npm run test:probe` runs the **prober sidecar self-test**
 (`prober/prober.py --selftest`) — 16 checks of its pure logic:

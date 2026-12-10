@@ -25,3 +25,7 @@ artifacts/
 # Environment
 .env
 .env.local
+
+# Python bytecode caches
+__pycache__/
+*.pyc

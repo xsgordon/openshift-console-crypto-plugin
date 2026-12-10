@@ -1,0 +1,122 @@
+/**
+ * Hook tests for useTlsProfiles — component construction across cluster
+ * versions. Pins the round-two review fix: a user who cannot read
+ * ClusterVersion must see Unknown TLS minimums with explanatory notes —
+ * never a guessed Intermediate — and the etcd row must follow the same
+ * platform-default resolution, including the unknown branch.
+ */
+
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { renderHook } from '@testing-library/react';
+
+const fixtures: Record<string, { data: unknown; loaded: boolean }> = {};
+
+vi.mock('@openshift-console/dynamic-plugin-sdk', () => ({
+  // Kind-aware watch mock: each watch call keyed by GVK kind so
+  // name-colliding singletons ('cluster' for both APIServer and Etcd)
+  // return distinct data.
+  useK8sWatchResource: vi.fn((opts: { groupVersionKind?: { kind?: string } }) => {
+    const kind = opts?.groupVersionKind?.kind ?? '';
+    const w = fixtures[kind] ?? { data: undefined, loaded: true };
+    return [w.data, w.loaded, undefined];
+  }),
+}));
+
+import { useTlsProfiles } from '../useTlsProfiles';
+
+function setFixtures(over: Record<string, unknown>) {
+  for (const k of Object.keys(fixtures)) delete fixtures[k];
+  for (const [k, data] of Object.entries(over)) {
+    fixtures[k] = { data, loaded: true };
+  }
+}
+
+const INGRESS_ROW = {
+  metadata: { name: 'default' },
+  spec: {},
+};
+
+describe('useTlsProfiles component construction', () => {
+  beforeEach(() => {
+    setFixtures({});
+  });
+
+  it('on OCP 5.x, an unset ingress profile resolves to the Modern default', () => {
+    setFixtures({
+      ClusterVersion: { status: { desired: { version: '5.0.3' } } },
+      APIServer: { spec: { tlsSecurityProfile: { type: 'Modern' } } },
+      IngressController: [INGRESS_ROW],
+      KubeletConfig: [],
+      Etcd: { metadata: {} },
+    });
+
+    const { result } = renderHook(() => useTlsProfiles());
+    expect(result.current.loaded).toBe(true);
+
+    const byName = Object.fromEntries(
+      result.current.components.map((c) => [c.name, c]),
+    );
+
+    expect(byName['API Server']).toMatchObject({
+      tlsMinVersion: 'TLS1.3',
+      tlsProfile: 'Modern',
+      notes: 'TLS profile: Modern',
+    });
+    expect(byName['Ingress: default']).toMatchObject({
+      tlsMinVersion: 'TLS1.3',
+      notes: 'Using platform default profile (Modern)',
+    });
+    expect(byName['etcd']).toMatchObject({
+      tlsMinVersion: 'TLS1.3',
+      notes:
+        'etcd TLS is managed by the etcd operator; follows the platform default profile (Modern) for this OpenShift version',
+    });
+  });
+
+  it('unreadable ClusterVersion -> Unknown minimums with honest notes (no guessing)', () => {
+    setFixtures({
+      IngressController: [INGRESS_ROW],
+      APIServer: { spec: { tlsSecurityProfile: { type: 'Old' } } },
+      KubeletConfig: [],
+      Etcd: { metadata: {} },
+    });
+
+    const { result } = renderHook(() => useTlsProfiles());
+    const byName = Object.fromEntries(
+      result.current.components.map((c) => [c.name, c]),
+    );
+
+    // Explicit profiles still resolve (Old = min TLS 1.0).
+    expect(byName['API Server']).toMatchObject({ tlsMinVersion: 'TLS1.0' });
+
+    // The unset-profile rows must not assert a guessed minimum.
+    expect(byName['Ingress: default']).toMatchObject({
+      tlsMinVersion: 'Unknown',
+      notes: 'Platform default profile unknown (ClusterVersion unreadable)',
+    });
+    expect(byName['etcd']).toMatchObject({
+      tlsMinVersion: 'Unknown',
+      notes:
+        'etcd TLS is managed by the etcd operator; platform default unknown (ClusterVersion unreadable)',
+    });
+  });
+
+  it('on OCP 4.x, an unset ingress profile resolves to Intermediate', () => {
+    setFixtures({
+      ClusterVersion: { status: { desired: { version: '4.19.0' } } },
+      IngressController: [INGRESS_ROW],
+      KubeletConfig: [],
+      Etcd: { metadata: {} },
+    });
+
+    const { result } = renderHook(() => useTlsProfiles());
+    const byName = Object.fromEntries(
+      result.current.components.map((c) => [c.name, c]),
+    );
+    expect(byName['Ingress: default']).toMatchObject({
+      tlsMinVersion: 'TLS1.2',
+      notes: 'Using platform default profile (Intermediate)',
+    });
+    expect(byName['etcd']).toMatchObject({ tlsMinVersion: 'TLS1.2' });
+  });
+});
