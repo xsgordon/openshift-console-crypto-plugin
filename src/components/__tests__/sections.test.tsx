@@ -29,7 +29,12 @@ import { Recommendations } from '../Recommendations/Recommendations';
 import type { Recommendation } from '@/utils/recommendations';
 
 const DAY = 24 * 60 * 60 * 1000;
-const at = (days: number) => new Date(Date.now() + days * DAY).toISOString();
+// The component snapshots Date.now() again a few milliseconds after
+// fixture creation; the +0.5-day cushion keeps the whole-day floor
+// stable — without it, "10d left" flips to "9d left" whenever a
+// millisecond elapses between the two Date.now() calls (observed
+// flake: passed 4 runs, failed the 5th).
+const at = (days: number) => new Date(Date.now() + (days + 0.5) * DAY).toISOString();
 
 const component = (over: Partial<ComponentCryptoStatus> = {}): ComponentCryptoStatus => ({
   name: 'x',
@@ -316,9 +321,9 @@ describe('certificate inventory', () => {
   });
 });
 
-/** notAfter N days from "now" at render time (component computes Date.now()). */
+/** notAfter N whole days from render time (see the at() cushion note). */
 function nextDateString(days: number): string {
-  return new Date(Date.now() + days * DAY).toISOString();
+  return at(days);
 }
 
 describe('live TLS liveness scan section', () => {
