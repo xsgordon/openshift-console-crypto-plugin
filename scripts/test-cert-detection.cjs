@@ -103,6 +103,72 @@ async function loadFixture(name) {
     check('25-cert bundle capped at 20', capped.length, 20);
   }
 
+  console.log('=== certificate parsing: mixed PQ/classical migration bundle ===');
+  // The operational reality of an ML-DSA migration in progress: some
+  // chain members post-quantum, some classical — in ONE secret bundle.
+  {
+    const mixed = await loadFixture('mixed-pq-classical.crt');
+    check('mixed bundle parses all 3 certs', mixed.length, 3);
+
+    // Order is preserved: the parser processes blocks sequentially, so
+    // the first result is the ML-DSA member of the bundle.
+    check('mixed bundle: first cert is the ML-DSA one', mixed[0]?.subject, 'CN=mldsa-test');
+    check('mixed bundle: first cert classified PQ', mixed[0]?.isPqSignature, true);
+    check('mixed bundle: first cert named ML-DSA-65', mixed[0]?.signatureAlgorithm, 'ML-DSA-65');
+
+    // The classical members are honestly labeled.
+    check('mixed bundle: second cert not PQ', mixed[1]?.isPqSignature, false);
+    check('mixed bundle: third cert not PQ', mixed[2]?.isPqSignature, false);
+
+    // An aggregate over such a bundle reports 'partial' — the exact
+    // state a cluster mid-migration is in.
+    const { aggregateReadiness } = require('../.test-build/utils/pqDetection.js');
+    check(
+      'mixed bundle aggregates to partial (migration in progress)',
+      aggregateReadiness(mixed.map((c) => c.isPqSignature)),
+      'partial',
+    );
+  }
+
+  console.log('=== certificate parsing: P-521 and expiry fidelity ===');
+  {
+    const p521 = await loadFixture('p521.crt');
+    check('ECDSA P-521 -> key size 521', p521[0]?.keySize, 521);
+    check('P-521 -> not PQ', p521[0]?.isPqSignature, false);
+
+    // The parser carries notBefore/notAfter faithfully; the DASHBOARD not
+    // yet surfaces expiry (observed product gap) — this pins the parsed
+    // dates so future expiry-display wiring has ground truth to rely on.
+    const expired = await loadFixture('expired.crt');
+    check('expired cert: subject parses', expired[0]?.subject, 'CN=expired-test');
+    check('expired cert: notBefore preserved', expired[0]?.notBefore, '2020-01-01T00:00:00.000Z');
+    const notAfter = new Date(expired[0]?.notAfter ?? '');
+    check('expired cert: notAfter is a valid date', !isNaN(notAfter.getTime()), true);
+    check('expired cert: notAfter is in the past', Date.now() > notAfter.getTime(), true);
+    check('expired cert: not PQ', expired[0]?.isPqSignature, false);
+  }
+
+  console.log('=== certificate parsing: malformed block mid-bundle ===');
+  // A garbage PEM block between two valid certificates — robustness case
+  // from the security review (per-block try/catch). The garbage must be
+  // skipped without a throw and without losing the valid neighbours.
+  {
+    const valid1 = fs.readFileSync(path.join(FIXTURES_DIR, 'ecdsa.crt'), 'utf8');
+    const valid2 = fs.readFileSync(path.join(FIXTURES_DIR, 'rsa.crt'), 'utf8');
+    const garbage = Buffer.from('not really a certificate').toString('base64');
+    const laced = Buffer.from(
+      valid1 + '\n-----BEGIN CERTIFICATE-----\n' + garbage + '\n-----END CERTIFICATE-----\n\n' + valid2,
+    ).toString('base64');
+    const patched = await parseCertificateBundle(laced, {
+      namespace: 'x',
+      name: 'laced-bundle',
+    });
+    check('garbage block skipped, valid neighbours kept', patched.length, 2);
+    check('ordering preserved: first valid cert before garbage', patched[0]?.subject, 'CN=ecdsa-test');
+    check('ordering preserved: second valid cert after garbage', patched[1]?.subject, 'CN=rsa-test');
+    check('no PQ misclassification from garbage', patched.every((c) => !c.isPqSignature), true);
+  }
+
   console.log('=== node OS PQ inference ===');
   const { inferNodePqCrypto, applyMlKemInference, extractNodeRoles } = require('../.test-build/utils/pqDetection.js');
 
