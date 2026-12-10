@@ -113,7 +113,22 @@ export function useTlsProfiles(): {
     const profile = (apiServer as APIServerResource).spec?.tlsSecurityProfile;
     const { minVersion, maxVersion } = resolveTlsVersions(profile, defaultProfile);
     const ciphers = profile?.custom?.ciphers ?? [];
-    const mlKem = detectMlKemInCipherConfig(ciphers);
+    // TLSGroupPreferences feature gate (5.x): custom profiles may carry
+    // TLS 1.3 named groups (e.g. X25519MLKEM768). Shape-guarded — feed
+    // the ML-KEM scanner with ciphers AND groups so a configured group
+    // strengthens the config-side signal.
+    const groups = profile?.custom?.groups ?? [];
+    const mlKem = detectMlKemInCipherConfig([...ciphers, ...groups]);
+
+    // tlsAdherence feature gate (5.x): 'LegacyAdheringComponentsOnly' |
+    // 'StrictAllComponents'. Absent on most clusters — shape-guarded.
+    const adherence = (apiServer as APIServerResource).spec?.tlsAdherence;
+
+    const baseNote = profile?.type
+      ? `TLS profile: ${profile.type}`
+      : versionUnknown
+      ? 'Platform default profile unknown (ClusterVersion unreadable)'
+      : `Using platform default profile (${defaultProfile})`;
 
     components.push({
       name: 'API Server',
@@ -132,11 +147,9 @@ export function useTlsProfiles(): {
       mlDsaAvailable: false, // Phase 2: check serving cert
       mlDsaEnabled: false,
       pqReadiness: mlKem.enabled ? 'partial' : 'not-ready',
-      notes: profile?.type
-        ? `TLS profile: ${profile.type}`
-        : versionUnknown
-        ? 'Platform default profile unknown (ClusterVersion unreadable)'
-        : `Using platform default profile (${defaultProfile})`,
+      notes: adherence
+        ? `${baseNote}; tlsAdherence: ${adherence}`
+        : baseNote,
     });
   }
 

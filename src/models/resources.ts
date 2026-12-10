@@ -117,9 +117,18 @@ export interface APIServerResource extends K8sResourceCommon {
       old?: Record<string, never>;
       custom?: {
         ciphers?: string[];
+        /** TLS 1.3 named groups (TLSGroupPreferences feature gate). */
+        groups?: string[];
         minTLSVersion?: string;
       };
     };
+    /**
+     * tlsAdherence (feature-gated, TLSAdherence): whether cluster
+     * components must honor the configured TLS profile.
+     * 'LegacyAdheringComponentsOnly' | 'StrictAllComponents'. Absent on
+     * most clusters — read shape-guarded, never assumed.
+     */
+    tlsAdherence?: string;
   };
 }
 

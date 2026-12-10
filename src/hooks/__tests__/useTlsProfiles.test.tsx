@@ -119,4 +119,80 @@ describe('useTlsProfiles component construction', () => {
     });
     expect(byName['etcd']).toMatchObject({ tlsMinVersion: 'TLS1.2' });
   });
+
+  it('tlsAdherence (feature-gated) is appended to the API Server notes when present', () => {
+    setFixtures({
+      ClusterVersion: { status: { desired: { version: '5.0.3' } } },
+      APIServer: {
+        spec: {
+          tlsSecurityProfile: { type: 'Modern' },
+          tlsAdherence: 'StrictAllComponents',
+        },
+      },
+      IngressController: [INGRESS_ROW],
+      KubeletConfig: [],
+      Etcd: { metadata: {} },
+    });
+
+    const { result } = renderHook(() => useTlsProfiles());
+    const byName = Object.fromEntries(
+      result.current.components.map((c) => [c.name, c]),
+    );
+    expect(byName['API Server'].notes).toBe(
+      'TLS profile: Modern; tlsAdherence: StrictAllComponents',
+    );
+  });
+
+  it('custom.groups (TLSGroupPreferences gate) strengthens the config-side ML-KEM signal', () => {
+    setFixtures({
+      ClusterVersion: { status: { desired: { version: '5.0.3' } } },
+      APIServer: {
+        spec: {
+          tlsSecurityProfile: {
+            type: 'Custom',
+            custom: {
+              minTLSVersion: 'VersionTLS12',
+              ciphers: ['ECDHE-RSA-AES128-GCM-SHA256'],
+              groups: ['X25519MLKEM768', 'X25519'],
+            },
+          },
+        },
+      },
+      IngressController: [INGRESS_ROW],
+      KubeletConfig: [],
+      Etcd: { metadata: {} },
+    });
+
+    const { result } = renderHook(() => useTlsProfiles());
+    const byName = Object.fromEntries(
+      result.current.components.map((c) => [c.name, c]),
+    );
+    // The group list is fed to the ML-KEM scanner alongside ciphers.
+    expect(byName['API Server'].mlKemAvailable).toBe(true);
+    expect(byName['API Server'].mlKemEnabled).toBe(true);
+  });
+
+  it('absent groups/adherence fields leave the API Server row unchanged (shape-guard)', () => {
+    setFixtures({
+      ClusterVersion: { status: { desired: { version: '5.0.3' } } },
+      APIServer: {
+        spec: {
+          tlsSecurityProfile: {
+            type: 'Custom',
+            custom: { minTLSVersion: 'VersionTLS12', ciphers: ['ECDHE-RSA-AES128-GCM-SHA256'] },
+          },
+        },
+      },
+      IngressController: [INGRESS_ROW],
+      KubeletConfig: [],
+      Etcd: { metadata: {} },
+    });
+
+    const { result } = renderHook(() => useTlsProfiles());
+    const byName = Object.fromEntries(
+      result.current.components.map((c) => [c.name, c]),
+    );
+    expect(byName['API Server'].mlKemAvailable).toBe(false);
+    expect(byName['API Server'].notes).toBe('TLS profile: Custom');
+  });
 });
