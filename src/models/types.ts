@@ -152,6 +152,8 @@ export interface TlsProbeTarget {
   tls12Accepted: boolean;
   tls13Accepted: boolean;
   negotiatedGroup?: string | null;
+  /** Route TLS termination: edge | passthrough | reencrypt (Routes only). */
+  termination?: 'edge' | 'passthrough' | 'reencrypt' | '';
   error?: string;
 }
 

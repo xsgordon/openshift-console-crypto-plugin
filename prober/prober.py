@@ -207,7 +207,8 @@ def build_targets():
         ns = route["metadata"].get("namespace", "")
         name = route["metadata"].get("name", "")
         host = (route.get("spec") or {}).get("host")
-        has_tls = bool((route.get("spec") or {}).get("tls"))
+        route_tls = (route.get("spec") or {}).get("tls") or {}
+        has_tls = bool(route_tls)
         if host and has_tls:
             targets.append(
                 {
@@ -218,6 +219,13 @@ def build_targets():
                     "host": host,
                     "sni": host,
                     "port": 443,
+                    # Route TLS termination type: edge | passthrough |
+                    # reencrypt. The UI distinguishes what an observation
+                    # covers: edge -> router's TLS; passthrough -> the
+                    # workload's own TLS end-to-end; reencrypt -> router
+                    # side only (the backend leg is re-encrypted and not
+                    # visible from the route - ACS territory).
+                    "termination": route_tls.get("termination", ""),
                 }
             )
 
