@@ -1,8 +1,8 @@
 {
   "name": "openshift-console-crypto-plugin",
-  "version": "0.2.6",
+  "version": "0.2.7",
   "private": true,
-  "description": "OpenShift Console dynamic plugin \u2014 cluster cryptographic posture dashboard (TLS versions, ML-KEM, ML-DSA)",
+  "description": "OpenShift Console dynamic plugin — cluster cryptographic posture dashboard (TLS versions, ML-KEM, ML-DSA)",
   "license": "Apache-2.0",
   "type": "module",
   "scripts": {
@@ -50,9 +50,9 @@
   },
   "consolePlugin": {
     "name": "crypto-dashboard",
-    "version": "0.2.6",
+    "version": "0.2.7",
     "displayName": "Cryptography",
-    "description": "Cluster cryptographic posture dashboard \u2014 TLS versions, ML-KEM readiness, ML-DSA readiness.",
+    "description": "Cluster cryptographic posture dashboard — TLS versions, ML-KEM readiness, ML-DSA readiness.",
     "exposedModules": {
       "CryptoDashboardPage": "./components/CryptoDashboardPage"
     },
