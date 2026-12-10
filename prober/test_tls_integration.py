@@ -247,6 +247,11 @@ def main():
         plain_srv = EphemeralServer()  # no TLS context
         try:
             r = prober.probe_target(target_dict(plain_srv.port))
+            # Diagnostics: the not-tls classification depends on openssl's
+            # error strings, which vary by build. Print what THIS build
+            # produced so ports to new environments are debuggable from CI
+            # logs alone.
+            print(f"  [plaintext probe] verdict={r['verdict']!r} error={r.get('error')!r}")
             check("plaintext: verdict not-tls", r["verdict"], "not-tls")
             check("plaintext: neither version accepted", (r["tls12Accepted"], r["tls13Accepted"]), (False, False))
         finally:
