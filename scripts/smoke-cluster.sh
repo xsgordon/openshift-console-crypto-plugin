@@ -190,10 +190,21 @@ const overrides = {
 };
 console.log(JSON.stringify(overrides));
 ' "$C1" "$POD_IP")"
-NETCHECK="$(timeout 180 "$OC" run -n "$NS" "smoke-netcheck-$$" --rm -i --restart=Never \
-  --image="$C1" --overrides="$NETCHECK_OVERRIDES" 2>&1 | grep -oE 'REFUSED-GOOD [A-Za-z]+' | head -1)"
+# Capture oc run's output to completion BEFORE grepping: piping oc into
+# `grep | head -1` let head close the pipe after the first match, SIGPIPE
+# killed oc run mid-flight, and its --rm cleanup never ran — leaving a
+# smoke-netcheck-$$ pod behind on every run.
+NETCHECK_RAW="$(timeout 180 "$OC" run -n "$NS" "smoke-netcheck-$$" --rm -i --restart=Never \
+  --image="$C1" --overrides="$NETCHECK_OVERRIDES" 2>&1)"
+if [[ "$NETCHECK_RAW" != *"REFUSED-GOOD"* ]]; then
+  echo "netcheck raw output: $NETCHECK_RAW"
+fi
+NETCHECK="$(grep -oE 'REFUSED-GOOD [A-Za-z]+' <<<"$NETCHECK_RAW" | head -1)"
 check "pod-network access to prober :8080 is refused" \
   "$([[ "$NETCHECK" == *"REFUSED-GOOD"* ]] && echo 0 || echo 1)" "${NETCHECK:-<no result>}"
+# Belt and braces: if the timeout killed oc run before its --rm could
+# fire, remove the pod by its deterministic name.
+"$OC" delete pod "smoke-netcheck-$$" -n "$NS" --ignore-not-found --wait=false >/dev/null 2>&1 || true
 
 # --- summary --------------------------------------------------------------
 echo ""
