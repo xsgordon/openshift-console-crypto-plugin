@@ -44,6 +44,52 @@ interface LiveProbeSectionProps {
   rescan: () => void;
 }
 
+const noteStyle: React.CSSProperties = {
+  fontSize: 'var(--pf-t--global--font--size--xs)',
+  color: 'var(--pf-t--global--color--200)',
+};
+
+/**
+ * Why a target read "unreachable" — as perceived from the prober's
+ * vantage point in this namespace. 'refused' is a fact about the
+ * target (nothing answered on that port); 'filtered' is a fact about
+ * the observation boundary (traffic was silently dropped — the usual
+ * suspects are NetworkPolicy or a firewall), so the note says so.
+ */
+function unreachableReasonLabel(
+  reason: TlsProbeTarget['unreachableReason'],
+): React.ReactNode {
+  switch (reason) {
+    case 'refused':
+      return (
+        <>
+          <Label color="grey" isCompact>no listener</Label>
+          <div style={noteStyle}>
+            connection refused — nothing answered on that port from the
+            scan&apos;s vantage
+          </div>
+        </>
+      );
+    case 'filtered':
+      return (
+        <>
+          <Label color="grey" isCompact>filtered</Label>
+          <div style={noteStyle}>
+            no answer — likely NetworkPolicy or a firewall; reachability
+            is measured from this namespace
+          </div>
+        </>
+      );
+    case 'dns':
+      return (
+        <Label color="grey" isCompact>name not resolved</Label>
+      );
+    default:
+      // Older prober results carry no reason: plain Unreachable stays.
+      return null;
+  }
+}
+
 /**
  * Route termination provenance. What an observation covers depends on
  * where TLS terminates: edge = the router's TLS; passthrough = the
@@ -202,6 +248,11 @@ export const LiveProbeSection: React.FC<LiveProbeSectionProps> = ({
                     <Td>{t.kind}</Td>
                     <Td>
                       {verdictLabel(t.verdict)}
+                      {t.verdict === 'unreachable' && t.unreachableReason && (
+                        <div style={{ marginTop: 'var(--pf-t--global--spacer--xs)' }}>
+                          {unreachableReasonLabel(t.unreachableReason)}
+                        </div>
+                      )}
                       {t.termination && (
                         <div style={{ marginTop: 'var(--pf-t--global--spacer--xs)' }}>
                           {terminationLabel(t.termination)}

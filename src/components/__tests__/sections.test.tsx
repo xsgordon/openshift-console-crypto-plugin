@@ -14,6 +14,7 @@ import type {
   ComponentCryptoStatus,
   NodeCryptoPolicy,
   TlsProbeStatus,
+  TlsProbeTarget,
 } from '@/models/types';
 import { DATA_SOURCE_PALETTE, DataSourceTag } from '../DataSourceTag';
 import { PostureBanner } from '../PostureBanner';
@@ -420,6 +421,82 @@ describe('live TLS liveness scan section', () => {
       />,
     );
     expect(screen.getByText('Services-only scan')).toBeTruthy();
+  });
+
+  /** A no-answer endpoint, optionally with a prober-classified reason. */
+  const unreachableResult = (
+    over: Partial<TlsProbeTarget> = {},
+  ): TlsProbeTarget => ({
+    id: 'svc/down:443',
+    kind: 'Service',
+    namespace: 'ns',
+    name: 'down',
+    host: 'down.ns.svc',
+    port: 443,
+    verdict: 'unreachable',
+    tls12Accepted: false,
+    tls13Accepted: false,
+    negotiatedGroup: null,
+    // no unreachableReason unless a test sets one (older prober payloads)
+    ...over,
+  });
+
+  it('explains refused targets with a no-listener label and vantage note', () => {
+    render(
+      <LiveProbeSection
+        data={payload({ results: [unreachableResult({ unreachableReason: 'refused' })] })}
+        scanning={false}
+        rescan={() => {}}
+      />,
+    );
+    expect(screen.getByText('Unreachable')).toBeTruthy();
+    expect(screen.getByText('no listener')).toBeTruthy();
+    // The JSX note renders "scan's" with a plain apostrophe in the DOM.
+    expect(
+      screen.getByText(/nothing answered on that port from the scan's vantage/),
+    ).toBeTruthy();
+  });
+
+  it('explains filtered targets with a NetworkPolicy note', () => {
+    render(
+      <LiveProbeSection
+        data={payload({ results: [unreachableResult({ unreachableReason: 'filtered' })] })}
+        scanning={false}
+        rescan={() => {}}
+      />,
+    );
+    expect(screen.getByText('Unreachable')).toBeTruthy();
+    expect(screen.getByText('filtered')).toBeTruthy();
+    expect(screen.getByText(/NetworkPolicy/)).toBeTruthy();
+  });
+
+  it('renders the plain Unreachable label for older payloads with no reason', () => {
+    render(
+      <LiveProbeSection
+        data={payload({ results: [unreachableResult()] })}
+        scanning={false}
+        rescan={() => {}}
+      />,
+    );
+    expect(screen.getByText('Unreachable')).toBeTruthy();
+    expect(screen.queryByText('no listener')).toBeNull();
+    expect(screen.queryByText('filtered')).toBeNull();
+    expect(screen.queryByText('name not resolved')).toBeNull();
+  });
+
+  it('labels dns failures as name not resolved, without a note', () => {
+    render(
+      <LiveProbeSection
+        data={payload({ results: [unreachableResult({ unreachableReason: 'dns' })] })}
+        scanning={false}
+        rescan={() => {}}
+      />,
+    );
+    expect(screen.getByText('Unreachable')).toBeTruthy();
+    expect(screen.getByText('name not resolved')).toBeTruthy();
+    // dns carries a label only: both note texts must stay absent.
+    expect(screen.queryByText(/nothing answered/)).toBeNull();
+    expect(screen.queryByText(/NetworkPolicy/)).toBeNull();
   });
 
   it('surfaces a scanner error instead of silence', () => {

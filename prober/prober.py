@@ -27,6 +27,7 @@ Self-test (no network):  python3 prober.py --selftest
 import http.server
 import json
 import os
+import socket
 import ssl
 import subprocess
 import sys
@@ -40,6 +41,10 @@ from concurrent.futures import ThreadPoolExecutor
 # ---------------------------------------------------------------------------
 
 PROBE_TIMEOUT_S = 5
+# TCP preflight budget for unreachable-reason classification. Well under
+# the double openssl timeout it replaces; three seconds of silence is a
+# dropped SYN (NetworkPolicy/firewall) on any cluster network.
+TCP_PREFLIGHT_TIMEOUT_S = 3
 MAX_TARGETS = 150
 SCAN_CONCURRENCY = 10
 # Minimum seconds between rescans; refresh=1 inside this window is ignored
@@ -275,10 +280,69 @@ def _run_s_client(host, port, sni, extra, brief=True, is_ip=False):
         return None
 
 
+# Perceived unreachable reasons (from THIS prober's vantage point — a
+# reason is a fact about the observation, not about the target).
+UNREACHABLE_REASONS = ("refused", "filtered", "dns")
+
+
+def unreachable_error(reason):
+    """Human-readable context for a perceived unreachable reason (pure)."""
+    return {
+        "refused": "connection refused: nothing answered on that port "
+        "from the scan's vantage",
+        "filtered": "no answer: traffic likely dropped by NetworkPolicy or "
+        "a firewall (reachability is measured from this namespace)",
+        "dns": "name resolution failed from the scan's vantage",
+    }.get(reason, "")
+
+
+def tcp_unreachable_reason(host, port, timeout_s=TCP_PREFLIGHT_TIMEOUT_S):
+    """Cheap stdlib TCP preflight: classify no-answer targets before
+    spending two openssl handshakes on them.
+
+    Returns None when a TCP connection succeeds (the openssl verdict
+    flow proceeds unchanged). Otherwise:
+
+      'refused'  an RST came back — nothing is listening on that port
+                 (or something actively rejected us)
+      'filtered' silence — the SYN was dropped: NetworkPolicy, a
+                 firewall, or a host that never answered. Also the
+                 result for network-level errors (host/node down),
+                 which are indistinguishable from a drop from here.
+      'dns'      the host name did not resolve
+
+    Net overhead is negative: reachable targets pay one extra
+    SYN/SYN-ACK (~ms); no-answer targets replace two subprocess
+    spawns and up to 2x PROBE_TIMEOUT_S with a single fast connect.
+    """
+    try:
+        socket.create_connection((host, port), timeout=timeout_s).close()
+        return None
+    except ConnectionRefusedError:
+        return "refused"
+    except socket.gaierror:
+        return "dns"
+    except OSError:
+        # Timeouts, unreachable networks, dropped packets: all read the
+        # same from the prober's socket — nothing answered.
+        return "filtered"
+
+
 def probe_target(target):
     """Probe one target for TLS 1.2 / 1.3 / ML-KEM group acceptance."""
     result = dict(target)  # keep id/kind/ns/name/host/port
     host, port, sni = target["host"], target["port"], target["sni"]
+
+    # Preflight: one stdlib TCP connect classifies no-answer targets
+    # and lets us skip the two openssl handshakes entirely.
+    result["unreachableReason"] = tcp_unreachable_reason(host, port)
+    if result["unreachableReason"]:
+        result["verdict"] = "unreachable"
+        result["tls12Accepted"] = False
+        result["tls13Accepted"] = False
+        result["negotiatedGroup"] = None
+        result["error"] = unreachable_error(result["unreachableReason"])
+        return result
 
     out12 = _run_s_client(host, port, sni, ["-tls1_2"])
     out13 = _run_s_client(host, port, sni, ["-tls1_3"])
@@ -548,6 +612,39 @@ def selftest():
           False)
     check("none cipher -> rejected", s_client_accepted(b"New, (NONE), Cipher is (NONE)"), False)
     check("no output -> rejected", s_client_accepted(None), False)
+
+    print("=== unreachable-reason preflight (TCP) ===")
+    # A guaranteed-unbound local port: bind, read the port, close.
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        refused_port = s.getsockname()[1]
+    check("closed local port -> refused",
+          tcp_unreachable_reason("127.0.0.1", refused_port), "refused")
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(1)
+        check("live listener -> None (reachable)",
+              tcp_unreachable_reason("127.0.0.1", listener.getsockname()[1]), None)
+    # TEST-NET-3: unroutable by definition. Whether the stack times out
+    # or reports the network unreachable, nothing answers -> filtered.
+    check("unroutable address -> filtered",
+          tcp_unreachable_reason("203.0.113.10", 1, timeout_s=0.3), "filtered")
+    check("unresolvable name -> dns",
+          tcp_unreachable_reason("no-such-host.invalid", 443), "dns")
+    check("refused error explains no listener",
+          "nothing answered" in unreachable_error("refused"), True)
+    check("filtered error explains the policy possibility",
+          "NetworkPolicy" in unreachable_error("filtered"), True)
+    check("unknown reason -> empty string", unreachable_error("nonsense"), "")
+
+    # End-to-end short-circuit: a refused target never spawns openssl.
+    pre = probe_target({"host": "127.0.0.1", "port": refused_port, "sni": None})
+    check("short-circuit: verdict unreachable",
+          pre["verdict"], "unreachable")
+    check("short-circuit: carries the reason",
+          pre["unreachableReason"], "refused")
+    check("short-circuit: error text from the mapping",
+          pre["error"], unreachable_error("refused"))
 
     print("")
     if failures:

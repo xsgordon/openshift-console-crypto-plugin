@@ -20,6 +20,8 @@ Run standalone:  python3 prober/test_state.py
 import http.server
 import importlib.util
 import json
+import os
+import re
 import sys
 import threading
 import time
@@ -58,6 +60,37 @@ def check(label, actual, expected=True):
 
 def reset_state():
     prober.STATE = prober.ScanState()
+
+
+def tls_probe_target_fields():
+    """Field names of the TypeScript TlsProbeTarget interface, parsed
+    out of src/models/types.ts.
+
+    Pins the Python result payload to the TS contract field-for-field:
+    a rename or field added on one side without the other fails the
+    suite instead of surfacing later as an undefined field in the UI.
+
+    A field line looks like `  name?: type;` — an identifier, an
+    optional `?`, then a colon. JSDoc comment lines (`*`, `/**`, `//`)
+    and prose never match that shape, so the block's comments (the
+    unreachableReason field carries a multiline JSDoc note) parse
+    robustly.
+    """
+    path = os.path.normpath(os.path.join(
+        os.path.dirname(os.path.abspath(__file__)),
+        "..", "src", "models", "types.ts",
+    ))
+    with open(path, encoding="utf-8") as fh:
+        src = fh.read()
+    m = re.search(r"export interface TlsProbeTarget \{(.*?)\n\}", src, re.DOTALL)
+    if not m:
+        raise SystemExit(f"TlsProbeTarget interface not found in {path}")
+    fields = set()
+    for line in m.group(1).splitlines():
+        fm = re.match(r"\s*([A-Za-z_$][A-Za-z0-9_$]*)\?*\s*:", line)
+        if fm:
+            fields.add(fm.group(1))
+    return fields
 
 
 def start_server():
@@ -166,12 +199,43 @@ def main():
         build_calls["n"] += 1
         if build_calls["n"] == 1:
             release.wait(10)  # block the first scan until the rerun request lands
-        return [{"id": "service/x:443", "kind": "Service", "namespace": "n", "name": "x",
-                 "host": "x.n.svc", "sni": "x.n.svc", "port": 443}], False
+        return [
+            {"id": "service/x:443", "kind": "Service", "namespace": "n", "name": "x",
+             "host": "x.n.svc", "sni": "x.n.svc", "port": 443},
+            {"id": "service/y:444", "kind": "Service", "namespace": "n", "name": "y",
+             "host": "y.n.svc", "sni": "y.n.svc", "port": 444},
+        ], False
 
     def fake_probe_target(t):
-        return dict(t, verdict="pq-ready", tls12Accepted=False,
-                    tls13Accepted=True, negotiatedGroup="X25519MLKEM768")
+        # Stub result shape: exactly the TlsProbeTarget field set of the
+        # TS interface (id .. error) — pinned by the per-result payload
+        # contract check below. One refused stub (nothing listening) and
+        # one reachable stub with a null reason cover both preflight
+        # outcomes the UI must distinguish.
+        result = {
+            "id": t["id"],
+            "kind": t["kind"],
+            "namespace": t["namespace"],
+            "name": t["name"],
+            "host": t["host"],
+            "port": t["port"],
+            "verdict": "pq-ready",
+            "tls12Accepted": False,
+            "tls13Accepted": True,
+            "negotiatedGroup": "X25519MLKEM768",
+            "unreachableReason": None,
+            "termination": "",
+            "error": None,
+        }
+        if t["port"] == 444:
+            result.update(
+                verdict="unreachable",
+                tls13Accepted=False,
+                negotiatedGroup=None,
+                unreachableReason="refused",
+                error=prober.unreachable_error("refused"),
+            )
+        return result
 
     prober.build_targets = fake_build_targets
     prober.probe_target = fake_probe_target
@@ -224,6 +288,37 @@ def main():
         len(payload["results"]) >= 1,
         True,
     )
+    by_id = {r["id"]: r for r in payload["results"]}
+    check("refused result carries its reason into the payload",
+          by_id["service/y:444"]["unreachableReason"], "refused")
+    check("refused result error comes from the reason mapping",
+          by_id["service/y:444"]["error"],
+          prober.unreachable_error("refused"))
+    check("reachable result carries a null reason",
+          by_id["service/x:443"]["unreachableReason"], None)
+
+    print("=== per-result payload contract (matches TS TlsProbeTarget) ===")
+    ts_fields = tls_probe_target_fields()
+    # Parser sanity: a formatting change in types.ts must fail loudly
+    # here rather than vacuously pass the per-result checks below.
+    check(
+        "TS interface parser reads every TlsProbeTarget field",
+        ts_fields,
+        {
+            "id", "kind", "namespace", "name", "host", "port", "verdict",
+            "tls12Accepted", "tls13Accepted", "negotiatedGroup",
+            "unreachableReason", "termination", "error",
+        },
+    )
+    # Every result object the payload carries must field-for-field match
+    # the TS interface: a key renamed, added, or dropped on either side
+    # (Python payload vs TlsProbeTarget) fails the suite.
+    for r in payload["results"]:
+        check(
+            f"result {r['id']!r} keys exactly match the TS TlsProbeTarget fields",
+            set(r),
+            ts_fields,
+        )
 
     print("=== handler basics ===")
     status, body = get(f"{base}/healthz")

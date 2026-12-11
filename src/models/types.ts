@@ -138,7 +138,7 @@ export type TlsProbeVerdict =
   | 'legacy-tls12' // still accepts TLS 1.2 (component ships its own stack)
   | 'tls12-only' // accepts TLS 1.2 but not 1.3 (severely outdated)
   | 'not-tls' // endpoint answered but is not speaking TLS
-  | 'unreachable'; // no answer / refused / timeout
+  | 'unreachable'; // no TLS answer (see unreachableReason for the perceived why)
 
 /** One probed endpoint. */
 export interface TlsProbeTarget {
@@ -152,6 +152,16 @@ export interface TlsProbeTarget {
   tls12Accepted: boolean;
   tls13Accepted: boolean;
   negotiatedGroup?: string | null;
+  /**
+   * Perceived reason the endpoint was unreachable — a fact about the
+   * probe's vantage point, not about the target's health:
+   *   refused  = an RST came back (nothing listening on that port)
+   *   filtered = silence (traffic dropped: NetworkPolicy/firewall, or
+   *              the host/network never answered)
+   *   dns      = the host name did not resolve
+   * Null when the endpoint was reachable.
+   */
+  unreachableReason?: 'refused' | 'filtered' | 'dns' | null;
   /** Route TLS termination: edge | passthrough | reencrypt (Routes only). */
   termination?: 'edge' | 'passthrough' | 'reencrypt' | '';
   error?: string;

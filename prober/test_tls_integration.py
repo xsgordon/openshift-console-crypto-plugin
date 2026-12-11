@@ -11,11 +11,15 @@ Scenarios:
   1. legacy server (accepts TLS 1.2 and 1.3)  -> verdict legacy-tls12
   2. TLS 1.3-only server                      -> 1.2 rejected, 1.3 accepted
   3. plaintext TCP server                     -> verdict not-tls
-  4. closed port                              -> verdict unreachable
+  4. closed port                              -> verdict unreachable,
+                                               reason 'refused'
   5. ML-KEM group negotiation (ADAPTIVE): only asserted when the local
      OpenSSL knows the hybrid group (openssl_has_ml_kem()); on CI images
      with older OpenSSL the group assertions are skipped with a note and
      scenario 2's verdict expectation narrows to plain modern-tls13.
+  6. unroutable address (TEST-NET-3)          -> reason 'filtered'
+     (with scenario 4, pins the TCP-preflight classification that
+     short-circuits the openssl handshakes for no-answer targets)
 
 Certificate and key are generated at runtime into a temp directory and
 never written anywhere else. No cluster, no kubernetes API, no network
@@ -164,13 +168,13 @@ class EphemeralServer:
         self.thread.join(2)
 
 
-def target_dict(port):
+def target_dict(port, host="127.0.0.1"):
     return {
         "id": f"localtest/{port}",
         "kind": "Service",
         "namespace": "smoke",
         "name": "localsrv",
-        "host": "127.0.0.1",
+        "host": host,
         "sni": "localhost-test",
         "port": port,
     }
@@ -195,6 +199,8 @@ def main():
             check("legacy: verdict is legacy-tls12", r["verdict"], "legacy-tls12")
             check("legacy: tls12Accepted", r["tls12Accepted"], True)
             check("legacy: tls13Accepted", r["tls13Accepted"], True)
+            check("legacy: reachable target carries a null unreachableReason",
+                  r["unreachableReason"], None)
         finally:
             legacy_srv.close()
 
@@ -257,8 +263,8 @@ def main():
         finally:
             plain_srv.close()
 
-        # --- Scenario 4: closed port ----------------------------------
-        print("=== scenario 4: closed port ===")
+        # --- Scenario 4: closed port -> refused -----------------------
+        print("=== scenario 4: closed port -> refused ===")
         probe_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         probe_sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         probe_sock.bind(("127.0.0.1", 0))
@@ -266,6 +272,35 @@ def main():
         probe_sock.close()
         r = prober.probe_target(target_dict(dead_port))
         check("closed port: verdict unreachable", r["verdict"], "unreachable")
+        check("closed port: reason classified as refused",
+              r["unreachableReason"], "refused")
+        check("closed port: error carries the refused mapping text",
+              "nothing answered" in (r.get("error") or ""), True)
+        check("closed port: short-circuited, no handshake attempted",
+              (r["tls12Accepted"], r["tls13Accepted"]), (False, False))
+        check("closed port: no group without a handshake",
+              r["negotiatedGroup"], None)
+
+        # --- Scenario 6: unroutable address -> filtered ---------------
+        # TEST-NET-3 (203.0.113.0/24) is reserved for documentation and
+        # never answers: the TCP preflight goes silent and must read as
+        # 'filtered', never spending the two openssl handshakes.
+        print("=== scenario 6: unroutable address (TEST-NET-3) -> filtered ===")
+        # Direct preflight with a short budget keeps this check fast.
+        check("unroutable: preflight classifies as filtered",
+              prober.tcp_unreachable_reason("203.0.113.10", 443, timeout_s=0.3),
+              "filtered")
+        # One end-to-end probe_target run: the preflight (default 3s
+        # budget) must short-circuit before any openssl process and
+        # carry the reason through to the result payload.
+        r = prober.probe_target(target_dict(443, host="203.0.113.10"))
+        check("unroutable: verdict unreachable", r["verdict"], "unreachable")
+        check("unroutable: reason classified as filtered",
+              r["unreachableReason"], "filtered")
+        check("unroutable: error carries the filtered mapping text",
+              "NetworkPolicy" in (r.get("error") or ""), True)
+        check("unroutable: short-circuited, no handshake attempted",
+              (r["tls12Accepted"], r["tls13Accepted"]), (False, False))
 
     elapsed = time.time() - started
     print("")
