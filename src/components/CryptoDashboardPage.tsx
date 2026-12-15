@@ -3,11 +3,14 @@
  *
  * Restructured to the team-blessed mockup ("Cryptography posture" view):
  * a posture rollup banner, four provenance-tagged status cards, upgraded
- * component table with per-row provenance and CR deep-links, the live
- * scan with route-termination badges + ACS boundary note, certificate
- * inventory with algorithm distribution + expiry warnings, and a derived
- * recommendations list. Every panel carries a data-source tag and the
- * legend at the top explains the palette.
+ * component table with per-row provenance and CR deep-links, and a derived
+ * recommendations list. The two long detail views — the live scan with
+ * route-termination badges + ACS boundary note, and the certificate
+ * inventory with algorithm distribution + expiry warnings — are tabs
+ * under the node crypto policy, so the recommendations stay within reach
+ * instead of below two long tables. Clusters that host an OpenStack
+ * (RHOSO) control plane get a third tab for it. Every panel carries a data-source
+ * tag and the legend at the top explains the palette.
  */
 
 import React from 'react';
@@ -18,12 +21,17 @@ import {
   GridItem,
   Spinner,
   Alert,
+  Badge,
   Divider,
+  Tab,
+  Tabs,
+  TabTitleText,
 } from '@patternfly/react-core';
 import { DocumentTitle } from '@openshift-console/dynamic-plugin-sdk';
 import { useClusterCryptoConfig } from '@/hooks/useClusterCryptoConfig';
 import { useTlsProbe } from '@/hooks/useTlsProbe';
 import { useFipsStatus } from '@/hooks/useFipsStatus';
+import { useRhoso } from '@/hooks/useRhoso';
 import { summarizeProbe } from '@/utils/tlsProbe';
 import { derivePosture, certCounts } from '@/utils/posture';
 import { deriveRecommendations } from '@/utils/recommendations';
@@ -38,13 +46,47 @@ import { CryptoPolicySection } from './CryptoPolicy/CryptoPolicySection';
 import { CertificateInventory } from './Certificates/CertificateInventory';
 import { LiveProbeSection } from './LiveProbe/LiveProbeSection';
 import { Recommendations } from './Recommendations/Recommendations';
+import { RhosoSection } from './Rhoso/RhosoSection';
 
 import './CryptoDashboardPage.css';
 
+/**
+ * Tab title that says what the tab holds without opening it: a count
+ * once there is data, and a spinner while its scan runs.
+ */
+const TabLabel: React.FC<{
+  text: string;
+  count: number | null;
+  countLabel: string;
+  busy?: boolean;
+}> = ({ text, count, countLabel, busy = false }) => (
+  <TabTitleText>
+    {text}
+    {count !== null && (
+      <>
+        {' '}
+        <Badge isRead screenReaderText={countLabel}>
+          {count}
+        </Badge>
+      </>
+    )}
+    {busy && (
+      <>
+        {' '}
+        <Spinner size="sm" isInline aria-label={`${text}: scan running`} />
+      </>
+    )}
+  </TabTitleText>
+);
+
+type DetailTab = 'live' | 'certificates' | 'rhoso';
+
 const CryptoDashboardPage: React.FC = () => {
+  const [selectedTab, setSelectedTab] = React.useState<DetailTab>('live');
   const state = useClusterCryptoConfig();
   const probe = useTlsProbe();
   const fips = useFipsStatus();
+  const rhoso = useRhoso();
 
   if (!state.loaded) {
     return (
@@ -83,6 +125,13 @@ const CryptoDashboardPage: React.FC = () => {
     : null;
 
   const recommendations = deriveRecommendations(state, probeSummary);
+
+  // The OpenStack tab exists only while a control plane is present; if it
+  // goes away while the tab is selected, fall back to the live scan.
+  const rhosoData = rhoso.present && rhoso.data ? rhoso.data : null;
+  const rhosoPorts = rhosoData?.scan?.results?.length ?? 0;
+  const activeTab: DetailTab =
+    selectedTab === 'rhoso' && !rhosoData ? 'live' : selectedTab;
 
   return (
     // No <Page> wrapper: the console host already renders the Page chrome
@@ -167,24 +216,78 @@ const CryptoDashboardPage: React.FC = () => {
 
       <Divider />
 
-      {/* Live TLS liveness scan (prober sidecar) */}
+      {/* Detail views as tabs. Panels mount on first selection and stay
+          mounted, so switching back does not lose table state. */}
       <PageSection>
-        <LiveProbeSection
-          data={probe.data}
-          scanning={probe.scanning}
-          error={probe.error}
-          rescan={probe.rescan}
-        />
-      </PageSection>
-
-      <Divider />
-
-      {/* Certificate inventory (derivable) */}
-      <PageSection>
-        <CertificateInventory
-          certificates={state.certificates}
-          sourceTag="derivable"
-        />
+        <Tabs
+          activeKey={activeTab}
+          onSelect={(_event, key) => setSelectedTab(key as DetailTab)}
+          aria-label="Cryptography detail views"
+          mountOnEnter
+        >
+          {/* Live TLS liveness scan (prober sidecar) */}
+          <Tab
+            eventKey="live"
+            title={
+              <TabLabel
+                text="Live TLS Liveness Scan"
+                count={probe.data ? probe.data.results.length : null}
+                countLabel="endpoints probed"
+                busy={probe.scanning}
+              />
+            }
+          >
+            <div className="crypto-dashboard__tab-body">
+              <LiveProbeSection
+                data={probe.data}
+                scanning={probe.scanning}
+                error={probe.error}
+                rescan={probe.rescan}
+              />
+            </div>
+          </Tab>
+          {/* Certificate inventory (derivable) */}
+          <Tab
+            eventKey="certificates"
+            title={
+              <TabLabel
+                text="Certificate Inventory"
+                count={state.certificates.length}
+                countLabel="certificates"
+              />
+            }
+          >
+            <div className="crypto-dashboard__tab-body">
+              <CertificateInventory
+                certificates={state.certificates}
+                sourceTag="derivable"
+              />
+            </div>
+          </Tab>
+          {/* OpenStack (RHOSO) — only on clusters that host a control plane */}
+          {rhosoData && (
+            <Tab
+              eventKey="rhoso"
+              title={
+                <TabLabel
+                  text="OpenStack (RHOSO) Cryptography"
+                  count={rhosoPorts > 0 ? rhosoPorts : null}
+                  countLabel="ports probed"
+                  busy={rhoso.scanning}
+                />
+              }
+            >
+              <div className="crypto-dashboard__tab-body">
+                <RhosoSection
+                  data={rhosoData}
+                  scanning={rhoso.scanning}
+                  error={rhoso.error}
+                  rescan={rhoso.rescan}
+                />
+              </div>
+            </Tab>
+          )}
+        </Tabs>
       </PageSection>
 
       <Divider />
